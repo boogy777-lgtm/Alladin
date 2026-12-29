@@ -1,0 +1,40 @@
+name: Alladin APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, work/swarm-001-android]
+    paths: ['mobile/**', 'tools/build-apk.sh', '.github/workflows/android.yml', 'src/**', 'fixtures/**', 'Cargo.*']
+  pull_request:
+    paths: ['mobile/**', 'tools/build-apk.sh', '.github/workflows/android.yml', 'src/**', 'fixtures/**', 'Cargo.*']
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || github.head_ref != 'work/swarm-001-android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Resolve mobile dependencies
+        run: |
+          rustup target add aarch64-linux-android
+          cd mobile
+          npm install --ignore-scripts --no-audit --no-fund
+          cargo generate-lockfile --manifest-path src-tauri/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-dependencies
+          if-no-files-found: error
+          path: |
+            mobile/package-lock.json
+            mobile/src-tauri/Cargo.lock

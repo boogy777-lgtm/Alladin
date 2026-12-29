@@ -1,0 +1,16 @@
+{
+  "productName": "Alladin",
+  "version": "0.1.0",
+  "identifier": "ru.alladin.demo",
+  "build": {
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{ "title": "Alladin" }],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  }
+}
