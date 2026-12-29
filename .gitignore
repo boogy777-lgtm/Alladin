@@ -1,0 +1,17 @@
+/target/
+/local/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+.env
+.env.*
+*.jks
+*.keystore
+*.pem
+*.p12
+*.apk
+*.aab
+__pycache__/
