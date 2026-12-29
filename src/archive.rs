@@ -1,5 +1,5 @@
-//! One local SQLite file, one immutable series identity, one M5 calendar.
-//! The caller numbers scheduled bars, excluding breaks. No timer invents bars.
+//! CLI M5 archive (v1). See [market] for multi-series input snapshots (v2).
+pub mod market;
 use crate::analysis::{Bar, Report};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use std::io::{BufRead, Error, ErrorKind};
@@ -103,6 +103,19 @@ pub struct Update {
     pub processed: usize,
     pub rebuilt: bool,
 }
+fn database_id(db: &Connection) -> Result<(i64, i64)> {
+    let app = db.query_row("PRAGMA application_id", [], |row| row.get(0))?;
+    let version = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if (app, version) == (0, 0)
+        && db.query_row("SELECT count(*) FROM sqlite_master", [], |row| {
+            row.get::<_, i64>(0)
+        })? != 0
+    {
+        return Err("unidentified nonempty database".into());
+    }
+    Ok((app, version))
+}
+
 pub struct Archive(Connection);
 impl Archive {
     pub fn open(path: impl AsRef<Path>, key: &str) -> Result<Self> {
@@ -132,15 +145,8 @@ impl Archive {
         } else {
             TransactionBehavior::Immediate
         })?;
-        let app: i64 = tx.query_row("PRAGMA application_id", [], |row| row.get(0))?;
-        let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if !read_only
-            && app == 0
-            && version == 0
-            && tx.query_row("SELECT count(*) FROM sqlite_master", [], |row| {
-                row.get::<_, i64>(0)
-            })? == 0
-        {
+        let (app, version) = database_id(&tx)?;
+        if !read_only && (app, version) == (0, 0) {
             tx.execute_batch(SCHEMA)?;
             tx.execute("INSERT INTO series VALUES (?)", [key])?;
         } else if app != APP_ID || version != 1 {

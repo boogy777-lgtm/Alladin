@@ -2,7 +2,7 @@ name: Alladin APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, work/swarm-001-android]
+    branches: [main]
     paths: ['mobile/**', 'tools/build-apk.sh', '.github/workflows/android.yml', 'src/**', 'fixtures/**', 'Cargo.*']
   pull_request:
     paths: ['mobile/**', 'tools/build-apk.sh', '.github/workflows/android.yml', 'src/**', 'fixtures/**', 'Cargo.*']
@@ -11,7 +11,6 @@ permissions:
 
 jobs:
   apk:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || github.head_ref != 'work/swarm-001-android'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
