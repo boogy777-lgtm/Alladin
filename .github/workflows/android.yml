@@ -25,16 +25,18 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Resolve mobile dependencies
+      - name: Prepare ARM64 toolchain
         run: |
           rustup target add aarch64-linux-android
-          cd mobile
-          npm install --ignore-scripts --no-audit --no-fund
-          cargo generate-lockfile --manifest-path src-tauri/Cargo.toml
+          npm ci --prefix mobile --ignore-scripts --no-audit --no-fund
+          cargo fetch --locked --manifest-path mobile/src-tauri/Cargo.toml --target aarch64-linux-android
+      - name: Build and verify offline ARM64 APK
+        run: |
+          bash tools/build-apk.sh
+          git diff --exit-code -- mobile/src-tauri/Cargo.lock mobile/package-lock.json
       - uses: actions/upload-artifact@v4
         with:
-          name: mobile-dependencies
+          name: Alladin-arm64-debug
+          compression-level: 0
           if-no-files-found: error
-          path: |
-            mobile/package-lock.json
-            mobile/src-tauri/Cargo.lock
+          path: mobile/out/
