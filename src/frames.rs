@@ -1,0 +1,151 @@
+//! Укрупнение скорректированных OHLC по полному расписанию торгов в UTC.
+use crate::{analysis::Bar, archive::market::View};
+use serde::{Deserialize, Serialize};
+
+const DAY: i64 = 86_400;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Frame {
+    Native,
+    Fixed {
+        seconds: i64,
+        /// Любая граница сетки, секунды Unix UTC.
+        anchor: i64,
+        partial: Partial,
+    },
+    Day,
+    Week,
+    Month,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Partial {
+    Keep,
+    /// Исключить интервалы, где плановая длительность торгов меньше шага сетки.
+    Drop,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Closed {
+    pub bar: Bar,
+    pub end: i64,
+    pub known: i64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Bars {
+    pub values: Vec<Closed>,
+    /// Число исходных окон в завершённых группах, включая отброшенные.
+    pub consumed: usize,
+    /// Начало первого закрытого окна без доступной цены.
+    pub gap: Option<i64>,
+}
+
+// Григорианский календарь. В мартовском году февраль последний, поэтому
+// добавочный день не сдвигает остальные месяцы. 146097 дней в 400 годах.
+fn month(days_since_epoch: i64) -> i64 {
+    let days = days_since_epoch + 719_468;
+    let d = days % 146_097;
+    let year = (d - d / 1460 + d / 36524 - d / 146096) / 365;
+    let day = d - (365 * year + year / 4 - year / 100);
+    (days / 146_097 * 400 + year) * 12 + (5 * day + 2) / 153
+}
+
+impl Frame {
+    // Сдвиг начала на целое число периодов не меняет сетку.
+    pub(crate) fn canonical(mut self) -> Result<Self, String> {
+        if let Self::Fixed {
+            seconds, anchor, ..
+        } = &mut self
+        {
+            if *seconds <= 0 {
+                return Err("invalid interval".into());
+            }
+            *anchor = anchor.rem_euclid(*seconds);
+        }
+        Ok(self)
+    }
+
+    fn bucket(self, ts: i64) -> i128 {
+        match self {
+            Self::Native => ts.into(),
+            Self::Fixed {
+                seconds, anchor, ..
+            } => (i128::from(ts) - i128::from(anchor)).div_euclid(seconds.into()),
+            Self::Day => (ts / DAY).into(),
+            // 1 января 1970 года — четверг. Неделя начинается с понедельника.
+            Self::Week => ((ts / DAY + 3) / 7).into(),
+            Self::Month => month(ts / DAY).into(),
+        }
+    }
+}
+
+/// `from` — прежнее значение `consumed` при неизменных календаре, сетке и
+/// обработанном префиксе. Поставщик задаёт все плановые окна до конца периода.
+/// Последнее из них определяет закрытие даже в сокращённую сессию.
+pub fn aggregate(view: &View, frame: Frame, from: usize) -> Result<Bars, String> {
+    let windows = &view.calendar.data;
+    let period = view.series.period_seconds;
+    if period <= 0 || from > view.slots.len() || view.slots.len() > windows.len() {
+        return Err("invalid source period or cursor".into());
+    }
+    let too_coarse = match frame {
+        Frame::Native => false,
+        Frame::Fixed { seconds, .. } => seconds < period || seconds % period != 0,
+        Frame::Day => period > DAY,
+        Frame::Week => period > 7 * DAY,
+        Frame::Month => period > 31 * DAY,
+    };
+    if too_coarse {
+        return Err("incompatible source period".into());
+    }
+    let same = |a, b| frame.bucket(a) == frame.bucket(b);
+    if from > 0 && from < windows.len() && same(windows[from - 1].start, windows[from].start) {
+        return Err("cursor splits a group".into());
+    }
+    // До активации проверяем и будущие границы в известном расписании.
+    if from == 0 && frame != Frame::Native && windows.iter().any(|w| !same(w.start, w.end - 1)) {
+        return Err("source candle crosses frame boundary".into());
+    }
+    let mut out = Bars {
+        values: Vec::new(),
+        consumed: from,
+        gap: None,
+    };
+    let mut current: Option<Closed> = None;
+    let mut duration = 0;
+    for (i, slot) in view.slots.iter().enumerate().skip(from) {
+        let w = slot.window;
+        let (Some(bar), Some(revision)) = (slot.adjusted, &slot.observation) else {
+            out.gap = Some(w.start);
+            break;
+        };
+        let group = current.get_or_insert(Closed {
+            bar,
+            end: w.end,
+            known: view.calendar.received,
+        });
+        group.bar.high = group.bar.high.max(bar.high);
+        group.bar.low = group.bar.low.min(bar.low);
+        group.bar.close = bar.close;
+        group.end = w.end;
+        group.known = group.known.max(revision.received);
+        duration += w.end - w.start;
+        if windows
+            .get(i + 1)
+            .is_some_and(|next| same(w.start, next.start))
+        {
+            continue;
+        }
+        if !matches!(frame, Frame::Fixed { seconds, partial: Partial::Drop, .. } if duration < seconds)
+        {
+            out.values.push(*group);
+        }
+        current = None;
+        duration = 0;
+        out.consumed = i + 1;
+    }
+    Ok(out)
+}

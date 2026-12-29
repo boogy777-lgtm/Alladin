@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-const PERIOD: u64 = 200;
+const PERIOD: u32 = 200;
 const SCALE: i128 = 1_000_000;
 const HORIZON: u8 = 12;
 const DISTANCE: i128 = 10;
@@ -14,6 +14,75 @@ pub struct Bar {
     pub high: i64,
     pub low: i64,
     pub close: i64,
+}
+
+/// Один период на экземпляр. Значение хранится в миллионных долях входной единицы.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ema {
+    period: u32,
+    count: u64,
+    warmup_sum: i128,
+    value: Option<i128>,
+}
+
+impl Ema {
+    pub fn count(&self) -> u64 {
+        self.count
+    }
+
+    pub fn value(&self) -> Option<i128> {
+        self.value
+    }
+
+    /// Согласованность полей контрольной точки. Ряд и версию проверяет вызывающий код.
+    pub fn valid_for(&self, period: u32) -> bool {
+        if period == 0 || self.count == u64::MAX {
+            return false;
+        }
+        if self.period != period {
+            return *self == Self::default();
+        }
+        let min = i128::from(i64::MIN) * SCALE;
+        let max = i128::from(i64::MAX) * SCALE;
+        let n = i128::from(self.count);
+        match self.value {
+            None => {
+                self.count < u64::from(period)
+                    && self.warmup_sum % SCALE == 0
+                    && (min * n..=max * n).contains(&self.warmup_sum)
+            }
+            Some(v) => {
+                self.count >= u64::from(period)
+                    && self.warmup_sum == 0
+                    && (min..=max).contains(&v)
+                    && (period != 1 || v % SCALE == 0)
+            }
+        }
+    }
+
+    pub fn push(&mut self, period: u32, close: i64) -> Result<(), String> {
+        if !self.valid_for(period) {
+            return Err("invalid EMA period or checkpoint".into());
+        }
+        self.period = period;
+        self.count += 1;
+        // Даже сумма u32::MAX цен i64 с масштабом 10^6 помещается в i128.
+        let price = i128::from(close) * SCALE;
+        if let Some(previous) = self.value {
+            let divisor = i128::from(period) + 1;
+            let delta = 2 * (price - previous);
+            // Округление приращения до ближайшего целого, половина от нуля.
+            self.value = Some(previous + (delta + delta.signum() * (divisor / 2)) / divisor);
+        } else {
+            self.warmup_sum += price;
+            if self.count == u64::from(period) {
+                self.value = Some(self.warmup_sum / i128::from(period));
+                self.warmup_sum = 0;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -135,6 +204,14 @@ impl Report {
         if bar.low > bar.open.min(bar.close) || bar.high < bar.open.max(bar.close) {
             return Err(format!("invalid OHLC at {}", bar.ts));
         }
+        // Схема 1 хранит поля EMA непосредственно в Report.
+        let mut next = Ema {
+            period: PERIOD,
+            count: self.bars,
+            warmup_sum: self.warmup_sum,
+            value: self.ema200_microticks,
+        };
+        next.push(PERIOD, bar.close)?;
         // Freeze the previous EMA before the current close can move it.
         let zone = self
             .fixed
@@ -143,21 +220,10 @@ impl Report {
         if let Some(zone) = zone {
             self.observe(bar, zone);
         }
-        self.bars += 1;
+        self.bars = next.count;
         self.last_ts = Some(bar.ts);
-        let price = i128::from(bar.close) * SCALE;
-        if let Some(ema) = self.ema200_microticks {
-            // Round signed increments to nearest microtick. 201 is odd, so ties cannot occur.
-            let divisor = i128::from(PERIOD + 1);
-            self.ema200_microticks =
-                Some(ema + (2 * (price - ema) + divisor / 2).div_euclid(divisor));
-        } else {
-            self.warmup_sum += price;
-            if self.bars == PERIOD {
-                self.ema200_microticks = Some(self.warmup_sum / i128::from(PERIOD));
-                self.warmup_sum = 0;
-            }
-        }
+        self.warmup_sum = next.warmup_sum;
+        self.ema200_microticks = next.value;
         Ok(())
     }
 
@@ -249,6 +315,84 @@ mod tests {
         let mut r = Report::fixed(99, 101).unwrap();
         r.push(flat(0, 105)).unwrap();
         r
+    }
+
+    #[test]
+    fn ema_resumes_during_and_after_warmup_and_matches_weighted_mean() {
+        let prices: Vec<i64> = (0..512).map(|i| (i * 73 + 17) % 101 - 50).collect();
+        for period in [1, 3, 9, 21, 50, 100, 200] {
+            let mut ema = Ema::default();
+            let mut reference = None;
+            let n = period as usize;
+            for (i, &price) in prices.iter().enumerate() {
+                if i == n / 2 || i == n + 4 {
+                    ema = serde_json::from_slice(&serde_json::to_vec(&ema).unwrap()).unwrap();
+                }
+                ema.push(period, price).unwrap();
+                if i + 1 == n {
+                    reference =
+                        Some(i128::from(prices[..n].iter().sum::<i64>()) * SCALE / n as i128);
+                } else if let Some(old) = reference {
+                    // Сверяем по взвешенной сумме, округляя по остатку деления.
+                    let d = i128::from(period) + 1;
+                    let weighted = (d - 2) * old + 2 * i128::from(price) * SCALE;
+                    let floor = weighted.div_euclid(d);
+                    let twice = 2 * weighted.rem_euclid(d);
+                    reference = Some(floor + i128::from(twice > d || (twice == d && floor >= old)));
+                }
+                assert_eq!(ema.count(), i as u64 + 1);
+                assert_eq!(ema.value(), reference, "period={period}, i={i}");
+            }
+        }
+    }
+
+    #[test]
+    fn ema_signed_ties_and_extreme_closes() {
+        for sign in [-1, 1] {
+            let mut ema = Ema::default();
+            for p in [0, 0, sign, 0] {
+                ema.push(3, p).unwrap();
+            }
+            assert_eq!(ema.value(), Some(166_666 * i128::from(sign)));
+        }
+        let mut ema = Ema::default();
+        for price in [i64::MAX, i64::MIN, i64::MAX] {
+            ema.push(1, price).unwrap();
+            assert_eq!(ema.value(), Some(i128::from(price) * SCALE));
+            assert_eq!(
+                serde_json::from_str::<Ema>(&serde_json::to_string(&ema).unwrap()).unwrap(),
+                ema
+            );
+        }
+    }
+
+    #[test]
+    fn ema_rejects_bad_period_or_checkpoint_without_mutation() {
+        let mut warm = Ema::default();
+        assert!(warm.push(0, 1).is_err());
+        warm.push(3, 1).unwrap();
+        assert!(warm.push(4, 1).is_err());
+        assert_eq!(warm.count(), 1);
+        for (count, value, warmup_sum) in [
+            (1, None, 1),
+            (1, None, i128::MAX),
+            (1, Some(0), 0),
+            (3, None, 0),
+            (3, Some(0), SCALE),
+            (4, Some(i128::MIN), 0),
+            (u64::MAX, Some(0), 0),
+        ] {
+            let mut invalid = Ema {
+                period: 3,
+                count,
+                value,
+                warmup_sum,
+            };
+            let saved = invalid.clone();
+            assert!(!invalid.valid_for(3));
+            assert!(invalid.push(3, 1).is_err());
+            assert_eq!(invalid, saved);
+        }
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! SQLite v2. Each commit records one decision across the supplied series.
 //! All times are Unix seconds UTC. Calendar slots are explicit, half-open, and
 //! already account for holidays, exchange breaks and shortened sessions.
+pub mod engine;
+
 use super::{database_id, Archive, Result, APP_ID};
 use crate::analysis::Bar;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -423,6 +425,12 @@ fn schedule(db: &Connection, key: &str, batch: i64, series: &Series) -> Result<C
 }
 
 fn view(db: &Connection, key: &str, batch: i64) -> Result<View> {
+    let mut result = timeline(db, key, batch)?;
+    load_quotes(db, key, &mut result, 0)?;
+    Ok(result)
+}
+
+fn timeline(db: &Connection, key: &str, batch: i64) -> Result<View> {
     let decision = db.query_row("SELECT decision FROM cuts WHERE batch=?", [batch], |r| {
         r.get(0)
     })?;
@@ -431,10 +439,31 @@ fn view(db: &Connection, key: &str, batch: i64) -> Result<View> {
     })?;
     let series = serde_json::from_str(&spec)?;
     let calendar = schedule(db, key, batch, &series)?;
-    let mut slots: Vec<_> = calendar
+    Ok(View {
+        batch,
+        decision,
+        series,
+        calendar,
+        slots: Vec::new(),
+    })
+}
+
+// The caller holds a verified checkpoint for every slot before "from".
+// Keep the planned future windows, which determine when each group closes.
+fn load_quotes(db: &Connection, key: &str, target: &mut View, from: usize) -> Result<()> {
+    target.calendar.data.drain(..from);
+    let start = if from == 0 {
+        0
+    } else if let Some(first) = target.calendar.data.first() {
+        first.start
+    } else {
+        return Ok(());
+    };
+    let mut slots: Vec<_> = target
+        .calendar
         .data
         .iter()
-        .take_while(|w| w.end <= decision)
+        .take_while(|w| w.end <= target.decision)
         .map(|&window| Slot {
             window,
             observation: None,
@@ -443,11 +472,11 @@ fn view(db: &Connection, key: &str, batch: i64) -> Result<View> {
         .collect();
     let mut q = db.prepare(
         "SELECT rev,confirmed,received,data FROM versions v
-         WHERE name=?1 AND start>=0 AND batch<=?2 AND rev=(
+         WHERE name=?1 AND start>=?3 AND batch<=?2 AND rev=(
            SELECT max(rev) FROM versions WHERE name=?1 AND start=v.start AND batch<=?2)
          ORDER BY start",
     )?;
-    let mut rows = q.query(params![key, batch])?;
+    let mut rows = q.query(params![key, target.batch, start])?;
     while let Some(row) = rows.next()? {
         let observation: Revision<Candle> = decode(row)?;
         let index = slots
@@ -456,11 +485,6 @@ fn view(db: &Connection, key: &str, batch: i64) -> Result<View> {
         slots[index].adjusted = observation.data.adjust(slots[index].window)?;
         slots[index].observation = Some(observation);
     }
-    Ok(View {
-        batch,
-        decision,
-        series,
-        calendar,
-        slots,
-    })
+    target.slots = slots;
+    Ok(())
 }
