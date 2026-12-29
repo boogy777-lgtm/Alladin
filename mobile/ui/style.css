@@ -1,0 +1,50 @@
+:root {
+  color-scheme: dark;
+  font: 16px/1.45 system-ui, sans-serif;
+  background: #102622;
+  color: #f3f5f0;
+  --lime: #bff987;
+  --muted: #acc0b8;
+  --line: #334b43;
+}
+* { box-sizing: border-box }
+body, h1, p, dl, dd { margin: 0 }
+main {
+  max-width: 33rem;
+  margin: auto;
+  padding: calc(16px + env(safe-area-inset-top)) 5% calc(20px + env(safe-area-inset-bottom));
+}
+header, h1, dl div, .prices { display: flex; align-items: center; gap: .6rem }
+header { padding-bottom: 14px; border-bottom: 1px solid var(--line); font-size: 1.25rem }
+.mode { margin-left: auto; font-size: .83rem; color: var(--muted) }
+.mode::before { content: ""; display: inline-block; width: 7px; height: 7px; background: var(--lime); border-radius: 50%; margin-right: 7px }
+.label { font-size: .75rem; font-weight: 650; color: var(--lime); letter-spacing: .1em; margin: 1.35rem 0 .4rem; text-transform: uppercase }
+h1 { font-size: 1.8rem; letter-spacing: -.03em; line-height: 1.12; flex-wrap: wrap }
+h1 span { color: var(--muted); font-size: .95rem; font-weight: 500; letter-spacing: normal }
+#empty { padding: 8vh 0 }
+#empty h1 { font-size: clamp(2rem, 9.3vw, 2.85rem); margin: .75rem 0 1.4rem }
+#empty p:not(.label) { color: var(--muted); max-width: 26rem }
+button { font: inherit; font-weight: 650; border: 0; border-radius: .7rem; color: #102622; background: var(--lime); min-height: 48px; padding: .6rem .5rem; cursor: pointer; width: 100% }
+button:focus-visible { outline: 2px solid white; outline-offset: 3px }
+button:active { filter: brightness(.9) }
+button:disabled { opacity: .7 }
+#import { margin: 2rem 0 .2rem }
+[role=group] { display: flex; padding: .25rem; background: #091a17; border-radius: .9rem; margin: 1.15rem 0 .8rem }
+[aria-pressed=false] { background: transparent; color: var(--muted) }
+small { display: block; font-size: .8rem; font-weight: 450 }
+[data-state=up] { --accent: var(--lime) }
+[data-state=down] { --accent: #ffad95 }
+section { border: 1px solid var(--line); border-radius: .9rem; background: #19322c; padding: 1rem }
+#outcome { font-weight: 650; font-size: 1.4rem; color: var(--accent) }
+#detail, .prices, .hint, #status { font-size: .82rem; color: var(--muted) }
+#range { display: block; width: 100%; color: var(--accent); margin: .5rem 0 }
+#range text { font-size: 13px; font-variant-numeric: tabular-nums; fill: #f3f5f0; text-anchor: middle }
+.prices, dl div { justify-content: space-between; flex-wrap: wrap }
+.prices b { color: #f3f5f0; font: 600 .95rem system-ui; margin-left: .1rem }
+dl { margin-top: .55rem; font-size: .875rem }
+dl div { padding: .55rem 0; border-bottom: 1px solid var(--line); column-gap: .35rem; row-gap: 0 }
+dt { color: var(--muted) }
+dd { font-variant-numeric: tabular-nums; margin-left: auto }
+.hint, #status { margin-top: .9rem }
+#status { color: var(--lime) }
+#retry { margin-top: .7rem }

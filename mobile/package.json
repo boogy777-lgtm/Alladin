@@ -1,0 +1,13 @@
+{
+  "name": "alladin-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "tauri": "tauri",
+    "build": "tsc && cp ui/index.html ui/style.css dist/"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1",
+    "typescript": "6.0.3"
+  }
+}
