@@ -103,6 +103,31 @@ pub struct Slot {
     pub adjusted: Option<Bar>,
 }
 
+impl View {
+    // Поля View открыты. Внешний срез мог сохранить цену предыдущей редакции
+    // после отзыва, исправления исходной свечи или замены календаря.
+    pub(crate) fn validate_slots(&self) -> Result<()> {
+        validate_calendar(&self.series, &self.calendar.data)?;
+        if self.calendar.rev <= 0 {
+            return Err("invalid calendar revision".into());
+        }
+        for (i, slot) in self.slots.iter().enumerate() {
+            if self.calendar.data.get(i) != Some(&slot.window) {
+                return Err("slot outside calendar".into());
+            }
+            let expected = match &slot.observation {
+                Some(r) if r.rev > 0 => r.data.adjust(slot.window)?,
+                Some(_) => return Err("invalid candle revision".into()),
+                None => None,
+            };
+            if expected != slot.adjusted {
+                return Err("adjusted price does not match revision".into());
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Candle {
     fn adjust(self, window: Window) -> Result<Option<Bar>> {
         if self.start != window.start || self.end != window.end {
