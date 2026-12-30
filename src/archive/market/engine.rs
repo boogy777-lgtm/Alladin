@@ -58,7 +58,7 @@ pub struct Run {
     pub steps: BTreeMap<String, usize>,
 }
 
-enum Change<'a> {
+pub(super) enum Change<'a> {
     Activate(&'a Plan),
     Continue,
     Rollback,
@@ -67,7 +67,7 @@ enum Change<'a> {
 impl Market {
     /// Независимый полный проход без чтения и записи контрольных точек.
     pub fn evaluate(&self, plan: &Plan, batch: i64) -> Result<Snapshot> {
-        Ok(calculate(&self.0, plan, batch, false)?.snapshot)
+        Ok(calculate(&self.0, plan, batch, false, None)?.snapshot)
     }
 
     pub fn activate(&mut self, plan: &Plan, batch: i64) -> Result<Run> {
@@ -101,6 +101,18 @@ impl Market {
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let run = Self::apply_in(&tx, change, batch, None)?;
+        tx.commit()?;
+        Ok(run)
+    }
+
+    // P4 фиксирует версии, рабочий план и расчёт в одной транзакции.
+    pub(super) fn apply_in(
+        tx: &Connection,
+        change: Change<'_>,
+        batch: i64,
+        extension: Option<(&str, i64)>,
+    ) -> Result<Run> {
         tx.execute_batch(TABLES)?;
         let saved: Option<(u64, Option<u64>, i64)> = tx
             .query_row(
@@ -136,7 +148,7 @@ impl Market {
         {
             return Err("plan version already assigned".into());
         }
-        let run = calculate(&tx, &plan, batch, true)?;
+        let run = calculate(tx, &plan, batch, true, extension)?;
         let undo = if active == Some(version) {
             previous
         } else {
@@ -146,7 +158,6 @@ impl Market {
             "INSERT OR REPLACE INTO active_plan VALUES(1,?,?,?,?)",
             params![version, undo, batch, serde_json::to_string(&run.snapshot)?],
         )?;
-        tx.commit()?;
         Ok(run)
     }
 }
@@ -263,7 +274,13 @@ pub(super) fn save_point(
     Ok(())
 }
 
-fn calculate(db: &Connection, plan: &Plan, batch: i64, cache: bool) -> Result<Run> {
+fn calculate(
+    db: &Connection,
+    plan: &Plan,
+    batch: i64,
+    cache: bool,
+    extension: Option<(&str, i64)>,
+) -> Result<Run> {
     let order = plan.order()?;
     let decision = db.query_row("SELECT decision FROM cuts WHERE batch=?", [batch], |r| {
         r.get(0)
@@ -314,9 +331,21 @@ fn calculate(db: &Connection, plan: &Plan, batch: i64, cache: bool) -> Result<Ru
         let mut blocks = Vec::new();
         for &(name, period) in &consumers[id.as_str()] {
             // Версия арифметики, неизменяемый ключ ряда, сетка, версия календаря и период.
-            let instance =
-                serde_json::to_string(&("ema/1", key, frame, source.view.calendar.rev, period))?;
-            let state = if cache {
+            let identity = |rev| serde_json::to_string(&("ema/1", key, frame, rev, period));
+            let calendar = &source.view.calendar;
+            let instance = identity(calendar.rev)?;
+            let state = if let Some((_, old)) =
+                extension.filter(|(k, _)| *k == key && frame == Frame::Native)
+            {
+                // P4 удостоверил точное продление расписания. У Native добавление
+                // окон не меняет ни одну группу. Поправки цен проверяет restore.
+                let mut state = restore(db, key, &source.view, &identity(old)?, period)?;
+                if let Some(known) = &mut state.known {
+                    *known = (*known).max(calendar.received);
+                    save_point(db, &instance, batch, &state)?;
+                }
+                state
+            } else if cache {
                 restore(db, key, &source.view, &instance, period)?
             } else {
                 State::default()

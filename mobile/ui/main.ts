@@ -9,8 +9,16 @@ type Card = {
     contacts: number; bounces: number; targets: number; stops: number;
   };
 };
+type Saved = {
+  batch: number; bars: number; ema200: number | null;
+  decision: number; closed: number; synced: number;
+};
 declare const __TAURI__: {
-  core: { invoke(command: "load_demo", args: { action: Action }): Promise<Card | null> }
+  core: {
+    invoke(command: "load_demo", args: { action: Action }): Promise<Card | null>;
+    invoke(command: "sim_card", args: { update: boolean }): Promise<Saved | null>;
+    invoke(command: "sim_control", args: { action: "close" | "open" | "cancel" }): Promise<void>;
+  }
 };
 
 const el = (id: string) => document.getElementById(id)!;
@@ -49,7 +57,7 @@ function draw({ batch, known, imported, candle, report }: Card) {
 }
 
 async function load(action: Action) {
-  const buttons = document.querySelectorAll("button");
+  const buttons = document.querySelectorAll<HTMLButtonElement>("button:not(#refresh)");
   buttons.forEach(b => b.disabled = true);
   el("retry").hidden = true;
   set("status", action === "import" ? "Загружаем три файла…" : "Открываем архив…");
@@ -72,3 +80,84 @@ el("import").onclick = () => load("import");
 el("second").onclick = () => load({ select: 2 });
 el("third").onclick = () => load({ select: 3 });
 void load("open");
+
+// У карточки имитатора свой файл и свой цикл. Выбор среза P1 от него не зависит.
+const refresh = el("refresh") as HTMLButtonElement;
+const invoke = __TAURI__.core.invoke;
+let active = false;
+let busy = false;
+let generation = 0;
+let saved: Saved | null = null;
+
+// Задержанное подтверждение закрытия или отмены относится к прежнему запуску.
+// Только короткие команды управления идут последовательно. Работу можно прервать.
+let pending = Promise.resolve();
+function control(action: "open" | "close" | "cancel") {
+  const sent = pending.then(() => invoke("sim_control", { action }));
+  pending = sent.catch(() => { set("sync-status", "Ошибка связи с приложением"); });
+  return sent;
+}
+
+function showSaved(card: Saved) {
+  saved = card;
+  el("saved").hidden = false;
+  set("average", card.ema200 === null ? "Прогрев" : card.ema200.toFixed(4).replace(".", ",") + " ₽");
+  set("sample", card.bars + " свечей · № " + card.batch);
+  set("last-bar", utc(card.closed));
+  set("calculated", utc(card.decision));
+  set("synced", utc(card.synced));
+}
+
+async function synchronize(opening: boolean) {
+  if (!active || busy) return;
+  busy = true;
+  const id = generation;
+  try {
+    await control("open");
+    if (id !== generation) return;
+    if (opening) {
+      const previous = await invoke("sim_card", { update: false });
+      if (id !== generation) return;
+      if (previous) showSaved(previous);
+    }
+    const before = saved?.batch;
+    set("sync-status", saved ? "Проверяем пропуски в истории…" : "Загружаем первые сутки…");
+    refresh.disabled = false;
+    set("refresh", "Отменить");
+    const result = await invoke("sim_card", { update: true });
+    if (id !== generation || !result) return;
+    showSaved(result);
+    set("sync-status", before === result.batch ? "Новых свечей нет" : "Расчёт сохранён");
+  } catch (error) {
+    if (id === generation) {
+      const why = typeof error === "string" ? error : "Ошибка обновления";
+      set("sync-status", why + (saved ? " · Показан предыдущий расчёт" : " · Нет сохранённых данных"));
+    }
+  } finally {
+    busy = false;
+    set("refresh", "Обновить");
+    refresh.disabled = !active;
+    // При быстром возврате сначала освободить билет отменённой операции.
+    if (active && id !== generation) void synchronize(true);
+  }
+}
+
+function visibility(visible: boolean) {
+  if (visible === active) return;
+  active = visible;
+  generation++;
+  refresh.disabled = true;
+  if (visible) void synchronize(true);
+  else void control("close");
+}
+
+refresh.onclick = () => {
+  if (!busy) return void synchronize(false);
+  refresh.disabled = true;
+  set("sync-status", "Отменяем обновление…");
+  void control("cancel");
+};
+document.addEventListener("visibilitychange", () => visibility(!document.hidden));
+window.addEventListener("pagehide", () => visibility(false));
+window.addEventListener("pageshow", () => visibility(!document.hidden));
+visibility(!document.hidden);
