@@ -104,6 +104,13 @@ impl Frame {
 /// обработанном префиксе. Поставщик задаёт все плановые окна до конца периода.
 /// Последнее из них определяет закрытие даже в сокращённую сессию.
 pub fn aggregate(view: &View, frame: Frame, from: usize) -> Result<Bars, String> {
+    view.validate_slots().map_err(|e| e.to_string())?;
+    aggregate_checked(view, frame, from)
+}
+
+// Внутри Market календарь и цены уже проверены при чтении из SQLite.
+// Повторно пересчитывать корректировку на каждом интервале не требуется.
+pub(crate) fn aggregate_checked(view: &View, frame: Frame, from: usize) -> Result<Bars, String> {
     let windows = &view.calendar.data;
     let period = view.series.period_seconds;
     if period <= 0 || from > view.slots.len() || view.slots.len() > windows.len() {

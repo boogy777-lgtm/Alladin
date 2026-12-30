@@ -254,3 +254,49 @@ fn calendar_grids_and_their_fixed_aliases_share_an_identity() {
         assert!(p.order().unwrap_err().contains("duplicate"));
     }
 }
+
+#[test]
+fn signed_ema_matches_nearest_weighted_price() -> Result<()> {
+    use alladin::analysis::Ema;
+    let mut seed = 42u64;
+    let mut rnd = || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        seed >> 32
+    };
+    // Эталон выбирает ближайшее из двух соседних целых к взвешенной цене.
+    // При одинаковом расстоянии направление задаёт приращение к прежней EMA.
+    for period in 1u32..=257 {
+        let mut block = Ema::default();
+        let mut sum: i128 = 0;
+        let mut expected = None;
+        for i in 1..=1024u32 {
+            let p = (rnd() << 32 | rnd()) as i64;
+            let price = i128::from(p) * 1000000;
+            if i <= period {
+                sum += price;
+                if i == period {
+                    expected = Some(sum / i128::from(period));
+                }
+            } else {
+                let prev = expected.unwrap();
+                let d = i128::from(period) + 1;
+                let n = prev * (d - 2) + 2 * price;
+                let lo = n.div_euclid(d);
+                let hi = lo + 1;
+                let low_err = n - lo * d;
+                let high_err = hi * d - n;
+                expected = Some(
+                    if low_err < high_err || (low_err == high_err && price < prev) {
+                        lo
+                    } else {
+                        hi
+                    },
+                );
+            }
+            block.push(period, p)?;
+            assert_eq!(block.value(), expected);
+        }
+    }
+
+    Ok(())
+}
