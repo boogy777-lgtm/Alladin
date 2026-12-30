@@ -261,6 +261,45 @@ impl Market {
         view(&self.0, key, batch)
     }
 
+    /// Время общего среза известно даже при отказе обоих ценовых рядов.
+    pub(crate) fn decision_at(&self, batch: i64) -> Result<i64> {
+        cut_time(&self.0, batch)
+    }
+
+    /// Короткое окно контекста. Сохраняет пропуски и исходный момент решения,
+    /// в том числе при выборке ряда со сдвигом по времени.
+    pub(crate) fn tail(
+        &self,
+        key: &str,
+        batch: i64,
+        until: Option<i64>,
+        count: usize,
+    ) -> Result<Option<View>> {
+        let mut v = match timeline(&self.0, key, batch) {
+            Ok(v) => v,
+            Err(e)
+                if matches!(
+                    e.downcast_ref::<rusqlite::Error>(),
+                    Some(rusqlite::Error::QueryReturnedNoRows)
+                ) =>
+            {
+                return Ok(None)
+            }
+            Err(e) => return Err(e),
+        };
+        let end = until.unwrap_or(v.decision).min(v.decision);
+        let windows = &mut v.calendar.data;
+        let n = windows.partition_point(|w| w.end <= end);
+        windows.truncate(n);
+        windows.drain(..n.saturating_sub(count));
+        if let (Some(first), Some(last)) = (windows.first(), windows.last()) {
+            let start = first.start;
+            let end = last.end;
+            read_range(&self.0, key, &mut v, start, end)?;
+        }
+        Ok(Some(v))
+    }
+
     /// Last completed cut, also suitable for a point-in-time join across series.
     pub fn as_of(&self, decision: i64) -> Result<Option<i64>> {
         Ok(self.0.query_row(
@@ -419,7 +458,7 @@ fn schedule(db: &Connection, key: &str, batch: i64, series: &Series) -> Result<C
          WHERE name=? AND start=? AND batch<=? ORDER BY rev DESC LIMIT 1",
     )?;
     let mut rows = q.query(params![key, CALENDAR, batch])?;
-    let calendar: Calendar = decode(rows.next()?.ok_or("no calendar at this cut")?)?;
+    let calendar: Calendar = decode(rows.next()?.ok_or(rusqlite::Error::QueryReturnedNoRows)?)?;
     validate_calendar(series, &calendar.data)?;
     Ok(calendar)
 }
@@ -430,10 +469,16 @@ fn view(db: &Connection, key: &str, batch: i64) -> Result<View> {
     Ok(result)
 }
 
+fn cut_time(db: &Connection, batch: i64) -> Result<i64> {
+    Ok(
+        db.query_row("SELECT decision FROM cuts WHERE batch=?", [batch], |r| {
+            r.get(0)
+        })?,
+    )
+}
+
 fn timeline(db: &Connection, key: &str, batch: i64) -> Result<View> {
-    let decision = db.query_row("SELECT decision FROM cuts WHERE batch=?", [batch], |r| {
-        r.get(0)
-    })?;
+    let decision = cut_time(db, batch)?;
     let spec = db.query_row("SELECT spec FROM series WHERE name=?", [key], |r| {
         r.get::<_, String>(0)
     })?;
@@ -459,6 +504,10 @@ fn load_quotes(db: &Connection, key: &str, target: &mut View, from: usize) -> Re
     } else {
         return Ok(());
     };
+    read_range(db, key, target, start, i64::MAX)
+}
+
+fn read_range(db: &Connection, key: &str, target: &mut View, start: i64, end: i64) -> Result<()> {
     let mut slots: Vec<_> = target
         .calendar
         .data
@@ -472,11 +521,11 @@ fn load_quotes(db: &Connection, key: &str, target: &mut View, from: usize) -> Re
         .collect();
     let mut q = db.prepare(
         "SELECT rev,confirmed,received,data FROM versions v
-         WHERE name=?1 AND start>=?3 AND batch<=?2 AND rev=(
+         WHERE name=?1 AND start>=?3 AND start<?4 AND batch<=?2 AND rev=(
            SELECT max(rev) FROM versions WHERE name=?1 AND start=v.start AND batch<=?2)
          ORDER BY start",
     )?;
-    let mut rows = q.query(params![key, target.batch, start])?;
+    let mut rows = q.query(params![key, target.batch, start, end])?;
     while let Some(row) = rows.next()? {
         let observation: Revision<Candle> = decode(row)?;
         let index = slots
