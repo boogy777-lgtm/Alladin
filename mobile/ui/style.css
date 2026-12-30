@@ -13,11 +13,21 @@
   font: 100%/1.45 system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
-  scroll-padding: 3rem 0 calc(6rem + env(safe-area-inset-bottom));
+  scroll-padding: max(3rem,calc(.75rem + env(safe-area-inset-top))) 0 calc(6rem + env(safe-area-inset-bottom));
 }
 * { box-sizing: border-box; min-width: 0 }
 [hidden] { display: none !important }
 body, h1, h2, h3, p, dl, dd { margin: 0 }
+/* При прокрутке текст не должен просвечивать под часами и индикаторами. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: env(safe-area-inset-top);
+  z-index: 4;
+  background: var(--bg);
+  pointer-events: none;
+}
 main {
   container-type: inline-size;
   max-width: 40rem;

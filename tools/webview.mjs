@@ -191,7 +191,15 @@ try {
   }
   await visible(".observed");
   assert.match(await evaluate("document.body.innerText"),/Спорный исход/);
-  await evaluate('document.querySelectorAll(".observed")[2].scrollIntoView({block:"center"})');
+  await evaluate(`(()=>{
+    const facts=document.querySelectorAll(".observed");
+    const first=facts[0].closest("section");
+    first.scrollIntoView({block:"start"});
+    const bar=getComputedStyle(document.body,"::before");
+    if(bar.position!=="fixed" || first.querySelector("h3").getBoundingClientRect().top<parseFloat(bar.height)
+      || facts[2].getBoundingClientRect().bottom>document.querySelector("#tabs").getBoundingClientRect().top)
+      throw Error("Системная строка или вкладки перекрывают область сверки");
+  })()`);
   await shot("10-ambiguous");
   console.log("WebView → Tauri → SQLite: 2 instruments, native Back, cold reopen, fact and correction OK");
 } catch(e) {
