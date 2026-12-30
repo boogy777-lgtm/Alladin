@@ -23,7 +23,9 @@ async function until(test,description,seconds=60) {
 let socket;
 async function launch() {
   adb("shell","am","start","-W","-n",app+"/.MainActivity");
-  const pid=adb("shell","pidof","-s",app);
+  const pid=await until(()=>{
+    try {return adb("shell","pidof","-s",app);} catch {return null;}
+  },"PID приложения");
   adb("forward","tcp:9222","localabstract:webview_devtools_remote_"+pid);
   const endpoint=await until(async()=>{
     try {
@@ -31,7 +33,9 @@ async function launch() {
       return tabs.find(t=>t.type==="page" && t.url!=="about:blank")?.webSocketDebuggerUrl;
     } catch {return null;}
   },"WebView");
-  socket=new WebSocket(endpoint);
+  const url=new URL(endpoint);
+  url.host="127.0.0.1:9222";
+  socket=new WebSocket(url);
   await new Promise((ok,fail)=>{socket.onopen=ok;socket.onerror=fail;});
 }
 let seq=0;
@@ -72,7 +76,22 @@ try {
   assert.match(await evaluate('document.querySelector(\'[data-side="long"]\').textContent'),/60,15/);
   await shot("02-overview");
   await click('[data-side="long"]');
-  await click('[data-tab="chart"]');
+  const elapsed=await evaluate(`(async()=>{
+    const sync=document.querySelector("#sync");
+    const start=performance.now();
+    sync.click();
+    await new Promise(resolve=>new MutationObserver((changes,observer)=>{
+      if(sync.getAttribute("aria-label")==="Обновить") {
+        observer.disconnect();
+        resolve();
+      }
+    }).observe(sync,{attributes:true}));
+    const checked=performance.now();
+    document.querySelector('[data-tab="chart"]').click();
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    return {refresh:checked-start, chart:performance.now()-checked};
+  })()`);
+  console.log("WebView ms",elapsed);
   await visible(".price-plot svg");
   await shot("03-chart");
   adb("shell","input","keyevent","4");
@@ -82,8 +101,10 @@ try {
   await shot("04-saved");
   socket.close();
   adb("shell","am","force-stop",app);
+  const reopen=performance.now();
   await launch();
   await visible(".receipt");
+  console.log("adb start → saved choice visible in DOM, ms",performance.now()-reopen);
   const resumed=await open();
   assert.deepEqual(resumed.card,first.card);
   assert.equal(resumed.choice,"long");
