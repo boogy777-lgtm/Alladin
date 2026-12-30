@@ -41,7 +41,9 @@ async function launch() {
 let seq=0;
 function evaluate(expression) {
   return new Promise((resolve,reject)=>{
+    if(socket.readyState!==WebSocket.OPEN) return reject(Error("Нет связи с WebView"));
     const id=++seq;
+    socket.onclose=socket.onerror=()=>reject(Error("WebView закрылась во время проверки"));
     socket.onmessage=({data})=>{
       const r=JSON.parse(data);
       if(r.id!==id)return;
@@ -55,7 +57,14 @@ const visible=selector=>until(()=>evaluate(`!!document.querySelector('${selector
 const ready=()=>visible('#sync[aria-label="Обновить"]');
 const click=async selector=>{
   await visible(selector);
-  await evaluate(`document.querySelector('${selector}').click()`);
+  await evaluate(`(()=>{
+    const item=document.querySelector('${selector}');
+    item.scrollIntoView({block:"center"});
+    const {x,y,width,height}=item.getBoundingClientRect();
+    if(item.disabled || !item.contains(document.elementFromPoint(x+width/2,y+height/2)))
+      throw Error("Кнопка недоступна на экране — "+item.textContent.trim());
+    item.click();
+  })()`);
 };
 const open=async()=>{
   await ready();
@@ -87,9 +96,12 @@ try {
       }
     }).observe(sync,{attributes:true}));
     const checked=performance.now();
+    const notice=document.querySelector("#notice").textContent;
+    if(notice!=="Новых данных нет") throw Error("Обновление не прошло: "+notice);
+    const chart=performance.now();
     document.querySelector('[data-tab="chart"]').click();
     await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-    return {refresh:checked-start, chart:performance.now()-checked};
+    return {refresh:checked-start, chart:performance.now()-chart};
   })()`);
   console.log("WebView ms",elapsed);
   await visible(".price-plot svg");
@@ -106,6 +118,7 @@ try {
   await visible(".receipt");
   console.log("adb start → saved choice visible in DOM, ms",performance.now()-reopen);
   const resumed=await open();
+  assert.equal(await evaluate('document.querySelector("#notice").textContent'),"Новых данных нет");
   assert.deepEqual(resumed.card,first.card);
   assert.equal(resumed.choice,"long");
   await click('[data-tab="portfolio"]');
@@ -136,6 +149,17 @@ try {
   assert.equal(b.card.cases.length,3);
   assert.equal(b.card.options[1].expected,"1319");
   await shot("09-refusal");
+  await click('[data-page="fact"]');
+  for(let stage=1;stage<=2;stage++){
+    await click('[data-op="advance"]');
+    const v=await open();
+    assert.deepEqual(v.card,b.card);
+    assert.equal(v.progress.stage,stage);
+    assert.equal(v.progress.fact?.path ?? null,stage===1 ? null : "Ambiguous");
+  }
+  await visible(".observed");
+  assert.match(await evaluate("document.body.innerText"),/Спорный исход/);
+  await shot("10-ambiguous");
   console.log("WebView → Tauri → SQLite: 2 instruments, native Back, cold reopen, fact and correction OK");
 } catch(e) {
   await shot("failure");

@@ -18,8 +18,11 @@ fi
 
 npm run tauri -- android init --ci --skip-targets-install
 npm run tauri -- icon ./app-icon.svg
-# SWARM-001 has no network sources. Enforce this in the final package too.
-sed -i -e '/android.permission.INTERNET/d' -e 's/<application$/<application android:allowBackup="false"/' "$project/app/src/main/AndroidManifest.xml"
+# Tauri's debug library requests local network access for its dev server.
+# The offline APK embeds its assets and uses neither network permission.
+sed -i -e '/android.permission.INTERNET/d' \
+  -e '/<\/manifest>/i\    <uses-permission xmlns:tools="http://schemas.android.com/tools" android:name="android.permission.ACCESS_LOCAL_NETWORK" tools:node="remove" />' \
+  -e 's/<application$/<application android:allowBackup="false"/' "$project/app/src/main/AndroidManifest.xml"
 npm run tauri -- android build --ci --target "$target" --apk --debug
 mapfile -t apks < <(find "$project/app/build/outputs/apk" -type f -name '*.apk')
 [[ ${#apks[@]} == 1 ]] || { echo "Expected one APK" >&2; exit 1; }
@@ -28,7 +31,7 @@ tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort 
 "$tools/aapt" dump badging "${apks[0]}" > "$project/badging.txt"
 grep -F "package: name='ru.alladin.demo'" "$project/badging.txt"
 grep -E "^native-code: '$abi'[[:space:]]*$" "$project/badging.txt"
-if grep -F 'android.permission.INTERNET' "$project/badging.txt"; then
+if grep -E 'android\.permission\.(INTERNET|ACCESS_LOCAL_NETWORK)' "$project/badging.txt"; then
   echo "Unexpected network permission" >&2
   exit 1
 fi
