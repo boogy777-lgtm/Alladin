@@ -1,0 +1,48 @@
+.diagnosis, .price-plot { overflow-wrap: anywhere; font-variant-numeric: tabular-nums }
+.diagnosis h3 { font-size: 1.05rem; margin: 0 }
+.diagnosis h4 { margin: 1rem 0 .45rem; color: var(--gold) }
+.diagnosis p { margin: .55rem 0; font-size: .9rem }
+.diagnosis p.hint, .diagnosis span.hint { color: var(--muted); font-size: .82rem }
+.diagnosis details { margin-top: .5rem; border-top: 1px solid var(--line) }
+.diagnosis summary { cursor: pointer; min-height: 44px; padding: .8rem 0 .3rem; color: var(--lime); font-size: .88rem; font-weight: 600 }
+.diagnosis .observed, .probability.matched { color: var(--lime) }
+.diagnosis .no-estimate { color: var(--gold) }
+.probability { display: grid; grid-template-columns: minmax(0, 40%) minmax(0, 1fr) max-content; column-gap: .5rem; align-items: center; margin: .6rem 0; font-size: .9rem }
+.probability meter { width: 100%; min-width: 0; height: 1rem; appearance: none; background: none; border: 0 }
+.probability meter::-webkit-meter-bar { background: var(--line); border: none; height: .42rem }
+.probability meter::-webkit-meter-optimum-value { background: var(--lime); border-radius: 1rem }
+.probability meter::-moz-meter-bar { background: var(--lime) }
+.trial-row { font-size: .85rem; display: flex; flex-wrap: wrap; gap: .3rem .6rem; padding: .45rem 0; border-top: 1px solid var(--line) }
+.trial-row b { flex: 0 0 100%; color: var(--muted); font-weight: 500 }
+.trial-row span { flex: 1 1 auto }
+
+.price-plot { --ema3: #ffce7e; --ema9: #94c2ff }
+.price-plot svg { width: 100%; height: auto; display: block; touch-action: pan-y; user-select: none; cursor: crosshair }
+.price-plot svg text { fill: var(--muted); font-size: 12px }
+.price-plot svg .mark, .readout p b { fill: var(--lime); color: var(--lime) }
+.plot-nav { display: grid; grid-template-columns: 44px 44px minmax(0,1fr) 44px 44px; gap: 4px; margin: .65rem 0 }
+.plot-nav button { padding: .15rem 0; font-size: 1.4rem; min-width: 0; min-height: 44px }
+.plot-nav button[data-move=contact] { font-size: .85rem }
+.plot-caption { display: flex; flex-wrap: wrap; gap: .55rem; font-size: .77rem; color: var(--muted) }
+.plot-caption span:first-child:not(:last-child) { color: var(--gold) }
+.plot-caption span:last-child { margin-left: auto }
+.readout p { font-size: .84rem; color: var(--muted) }
+.readout div, .averages { display: flex; flex-wrap: wrap; gap: .5rem; margin: .5rem 0 .85rem }
+.readout span { font-size: .78rem; color: var(--muted); flex: 1 1 auto; min-width: 0 }
+.readout span b { display: block; font-size: .95rem; color: var(--text) }
+.averages button { padding: .35rem; font-size: .82rem; font-weight: 500; flex: 1 1 7rem; min-width: 0 }
+.averages button b { display: block }
+.averages button[data-ema=ema3] { --ink: var(--ema3) }
+.averages button[data-ema=ema9] { --ink: var(--ema9) }
+.averages button::before { content: ""; display: inline-block; vertical-align: middle; width: .9rem; height: 2px; margin-right: .4rem; background: currentColor }
+.averages button[aria-pressed=true] { color: var(--ink); background: var(--bg) }
+.averages button[aria-pressed=false] { color: var(--muted); text-decoration: line-through }
+.chart-levels { border-top: 1px solid var(--line); margin-top: .75rem; padding-top: .3rem }
+.chart-levels p { margin: .45rem 0; font-size: .88rem; color: var(--muted) }
+.chart-levels b { color: var(--lime); font-weight: 600; display: inline-block }
+.chart-levels p:nth-child(2) b { color: var(--gold) }
+@media (max-width: 360px) {
+  .price-plot .plot-nav { grid-template-columns: repeat(4,1fr) }
+  .plot-nav button[data-move=contact] { grid-column: 1/-1; grid-row: 2 }
+  .readout span { flex: 1 1 40% }
+}

@@ -57,7 +57,7 @@ function draw({ batch, known, imported, candle, report }: Card) {
 }
 
 async function load(action: Action) {
-  const buttons = document.querySelectorAll<HTMLButtonElement>("button:not(#refresh)");
+  const buttons = document.querySelectorAll<HTMLButtonElement>("#legacy button:not(#refresh, [data-back])");
   buttons.forEach(b => b.disabled = true);
   el("retry").hidden = true;
   set("status", action === "import" ? "Загружаем три файла…" : "Открываем архив…");
@@ -79,7 +79,7 @@ async function load(action: Action) {
 el("import").onclick = () => load("import");
 el("second").onclick = () => load({ select: 2 });
 el("third").onclick = () => load({ select: 3 });
-void load("open");
+let opened = false;
 
 // У карточки имитатора свой файл и свой цикл. Выбор среза P1 от него не зависит.
 const refresh = el("refresh") as HTMLButtonElement;
@@ -143,6 +143,11 @@ async function synchronize(opening: boolean) {
 }
 
 function visibility(visible: boolean) {
+  visible = visible && !el("legacy").hidden;
+  if (visible && !opened) {
+    opened = true;
+    void load("open");
+  }
   if (visible === active) return;
   active = visible;
   generation++;
@@ -157,6 +162,7 @@ refresh.onclick = () => {
   set("sync-status", "Отменяем обновление…");
   void control("cancel");
 };
+document.addEventListener("alladin-screen", () => visibility(!document.hidden));
 document.addEventListener("visibilitychange", () => visibility(!document.hidden));
 window.addEventListener("pagehide", () => visibility(false));
 window.addEventListener("pageshow", () => visibility(!document.hidden));

@@ -505,14 +505,36 @@ pub fn stress(portfolio: &Portfolio, plan: &Plan, path: &Path) -> Result<Variant
     let initial = plan.initial(portfolio)?;
     let base = portfolio.value_ppm_at(plan.decision)?;
     variants(plan, initial, |target| {
-        let (transition, start) = plan.transition(portfolio, target)?;
-        let (outcome, _) = plan.simulate(&start, base, target, path)?;
-        let limits = plan.limits(target, outcome.required_minor);
-        Ok(Stress {
-            transition,
-            outcome,
-            limits,
-        })
+        stress_at(portfolio, plan, path, base, target)
+    })
+}
+
+/// Вариант отдельного ручного стресса при полном закрытии.
+pub fn stress_close(portfolio: &Portfolio, plan: &Plan, path: &Path) -> Result<Stress, Error> {
+    plan.initial(portfolio)?;
+    stress_at(
+        portfolio,
+        plan,
+        path,
+        portfolio.value_ppm_at(plan.decision)?,
+        0,
+    )
+}
+
+fn stress_at(
+    portfolio: &Portfolio,
+    plan: &Plan,
+    path: &Path,
+    base: i128,
+    target: i64,
+) -> Result<Stress, Error> {
+    let (transition, start) = plan.transition(portfolio, target)?;
+    let (outcome, _) = plan.simulate(&start, base, target, path)?;
+    let limits = plan.limits(target, outcome.required_minor);
+    Ok(Stress {
+        transition,
+        outcome,
+        limits,
     })
 }
 

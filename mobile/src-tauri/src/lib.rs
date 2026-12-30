@@ -12,13 +12,52 @@ enum Control {
     Cancel,
 }
 
-#[tauri::command]
-fn sim_control(gate: tauri::State<'_, Gate>, action: Control) {
+fn control(gate: &Gate, action: Control) {
     match action {
         Control::Open => gate.open(),
         Control::Close => gate.close(),
         Control::Cancel => gate.cancel(),
     }
+}
+
+#[tauri::command]
+fn sim_control(gate: tauri::State<'_, Gate>, action: Control) {
+    control(&gate, action);
+}
+
+// Отмена сравнения не должна погасить отдельный пример EMA200 и наоборот.
+#[derive(Default)]
+struct DeskGate(Gate);
+
+#[tauri::command]
+fn desk_control(gate: tauri::State<'_, DeskGate>, action: Control) {
+    control(&gate.inner().0, action);
+}
+
+#[tauri::command]
+async fn desk(
+    app: tauri::AppHandle,
+    gate: tauri::State<'_, DeskGate>,
+    request: alladin::desk::Request,
+) -> Result<alladin::desk::View, String> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "Недоступен каталог приложения")?;
+    let ticket = gate
+        .inner()
+        .0
+        .begin()
+        .ok_or("Обновление уже выполняется или экран закрыт")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| "Проверьте время устройства")?
+            .as_secs() as i64;
+        alladin::desk::run(&dir, request, now, &ticket).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|_| "Расчёт прерван. Повторите попытку.")?
 }
 
 #[tauri::command]
@@ -81,7 +120,14 @@ async fn load_demo(
 pub fn run() {
     tauri::Builder::default()
         .manage(Gate::default())
-        .invoke_handler(tauri::generate_handler![load_demo, sim_control, sim_card])
+        .manage(DeskGate::default())
+        .invoke_handler(tauri::generate_handler![
+            load_demo,
+            sim_control,
+            sim_card,
+            desk_control,
+            desk
+        ])
         .run(tauri::generate_context!())
         .expect("Ошибка запуска Alladin");
 }

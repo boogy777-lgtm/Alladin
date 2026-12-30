@@ -56,7 +56,7 @@ impl Drop for Ticket {
     }
 }
 impl Ticket {
-    fn check(&self) -> Result<()> {
+    pub fn check(&self) -> Result<()> {
         if self.0.load(SeqCst) != BUSY {
             return Err("Обновление отменено".into());
         }

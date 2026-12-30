@@ -2,9 +2,10 @@
   "name": "alladin-mobile",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "scripts": {
     "tauri": "tauri",
-    "build": "tsc && node --test tests/refresh.cjs && cp ui/index.html ui/style.css dist/"
+    "build": "tsc && node --test tests/*.cjs && cp ui/index.html ui/*.css dist/"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.1",

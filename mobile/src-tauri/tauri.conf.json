@@ -10,6 +10,12 @@
     "withGlobalTauri": true,
     "windows": [{ "title": "Alladin" }],
     "security": {
+      "capabilities": [{
+        "identifier": "android-navigation",
+        "windows": ["main"],
+        "platforms": ["android"],
+        "permissions": ["core:app:allow-register-listener", "core:app:allow-remove-listener"]
+      }],
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'"
     }
   }
