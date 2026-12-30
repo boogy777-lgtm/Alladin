@@ -1,5 +1,6 @@
 //! Один проход по номерам срезов архива. Прогноз и первый полный факт
 //! добавляются отдельно. Передвинуть можно только указатель последнего среза.
+mod meta;
 use super::{cut_time, engine, read_range, study, timeline, Adjustment, Market, Result, View};
 use crate::{
     analysis::Reaction,
@@ -84,13 +85,13 @@ fn register(tx: &Connection, p: &Protocol, batch: i64) -> Result<(i64, i64)> {
     Ok((tx.last_insert_rowid(), 0))
 }
 
-fn entries(db: &Connection, id: i64, batch: i64) -> Result<Vec<Record>> {
+fn entries(db: &Connection, id: i64, after: i64, batch: i64) -> Result<Vec<Record>> {
     let mut q = db.prepare(
         "SELECT p.data,f.data FROM forecasts p LEFT JOIN research_facts f
             ON p.run=f.run AND p.contact=f.contact AND f.batch<=?2
-         WHERE p.run=?1 AND p.batch<=?2 ORDER BY p.contact",
+         WHERE p.run=?1 AND p.batch<=?2 AND p.batch>?3 ORDER BY p.contact",
     )?;
-    let mut rows = q.query([id, batch])?;
+    let mut rows = q.query([id, batch, after])?;
     let mut records = Vec::new();
     while let Some(row) = rows.next()? {
         let mut record: Record = serde_json::from_str(row.get_ref(0)?.as_str()?)?;
@@ -109,7 +110,7 @@ impl Market {
         let (id, _) = run(&self.0, p)?
             .filter(|(_, cursor)| *cursor >= batch)
             .ok_or("research has not reached this cut")?;
-        entries(&self.0, id, batch)
+        entries(&self.0, id, 0, batch)
     }
 
     /// Обработать пропущенные пакеты в том же порядке, что при отдельных вызовах.
@@ -122,7 +123,7 @@ impl Market {
         tx.execute_batch(TABLES)?;
         tx.execute_batch(engine::TABLES)?;
         let (id, cursor) = register(&tx, p, batch)?;
-        let mut records = entries(&tx, id, batch.min(cursor))?;
+        let mut records = entries(&tx, id, 0, batch.min(cursor))?;
         if batch > cursor {
             let mut pending: Vec<_> = (0..records.len())
                 .filter(|&i| records[i].fact.is_none())

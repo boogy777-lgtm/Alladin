@@ -1,5 +1,6 @@
 //! REQ-15. Частоты и сравнения для заранее зарегистрированных H1 и H2.
 //! Индексы трёх классов определяет Target::class, сроки — docs/H1-H2.md.
+pub mod meta;
 mod metrics;
 use crate::{
     analysis::{Boundary, Reaction},
@@ -241,11 +242,17 @@ pub struct Candidate {
     pub verdict: Verdict,
 }
 
+impl Counts {
+    fn sufficient(&self, coverage: Option<f64>) -> bool {
+        self.0.iter().sum::<usize>() >= 20
+            && self.0.iter().all(|n| *n >= 3)
+            && coverage.is_some_and(|r| r >= 0.8)
+    }
+}
+
 impl Comparison {
     fn sufficient(&self) -> bool {
-        self.batches.len() >= 20
-            && self.classes.0.iter().all(|n| *n >= 3)
-            && self.coverage.is_some_and(|r| r >= 0.8)
+        self.classes.sufficient(self.coverage)
     }
 
     fn winner(&self) -> Model {
