@@ -304,6 +304,11 @@ impl Market {
         view(&self.0, key, batch)
     }
 
+    /// Окна планируемого горизонта без загрузки истории цен.
+    pub(crate) fn calendar_at(&self, key: &str, batch: i64) -> Result<Calendar> {
+        Ok(timeline(&self.0, key, batch)?.calendar)
+    }
+
     /// Время общего среза известно даже при отказе обоих ценовых рядов.
     pub(crate) fn decision_at(&self, batch: i64) -> Result<i64> {
         cut_time(&self.0, batch)

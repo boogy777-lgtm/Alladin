@@ -1,5 +1,7 @@
 //! Переоценка одной новой линейной позиции. Условия и единицы описаны в docs/RISK.md.
 
+pub mod paths;
+
 const BPS: i128 = 10_000;
 const TAIL: u16 = 500;
 
@@ -92,42 +94,57 @@ pub fn stress(t: Trade, s: Shock) -> Result<Variants<i64>, Error> {
 const TAIL_SCALE: i128 = BPS * TAIL as i128;
 
 // Возвращаем и числитель ES, чтобы вычислить разность до округления.
-fn stats(mut rows: Vec<(i128, u16)>) -> Result<(Stats, i128), Error> {
-    rows.sort_unstable_by_key(|row| row.0);
+fn stats(rows: Vec<(i128, u16)>) -> Result<(Stats, i128), Error> {
+    summarize(rows.into_iter(), BPS, |_, _| {})
+}
+
+fn summarize(
+    rows: impl Iterator<Item = (i128, u16)>,
+    scale: i128,
+    mut record_tail: impl FnMut(usize, u16),
+) -> Result<(Stats, i128), Error> {
+    let mut ranked: Vec<_> = rows.enumerate().collect();
+    ranked.sort_unstable_by_key(|&(index, (pnl, _))| (pnl, index));
     let (mut expected, mut tail, mut loss_bps, mut left) = (0_i128, 0_i128, 0_u16, TAIL);
-    for (pnl, weight) in rows {
+    for (i, (pnl, weight)) in ranked {
         if pnl < 0 {
             loss_bps += weight; // сумма всех весов проверена до расчёта
         }
         let take = left.min(weight);
         left -= take;
+        record_tail(i, take);
         expected = expected
-            .checked_add(pnl * i128::from(weight))
+            .checked_add(pnl.checked_mul(i128::from(weight)).ok_or(Error::Overflow)?)
             .ok_or(Error::Overflow)?;
         tail = tail
-            .checked_sub(pnl * i128::from(take))
+            .checked_sub(pnl.checked_mul(i128::from(take)).ok_or(Error::Overflow)?)
             .ok_or(Error::Overflow)?;
     }
     let result = Stats {
-        expected_pnl: money(expected, BPS * BPS)?,
+        expected_pnl: money(expected, scale * BPS)?,
         loss_bps,
-        es95: money(tail, TAIL_SCALE)?,
+        es95: money(tail, scale * i128::from(TAIL))?,
     };
     Ok((result, tail))
 }
 
-/// Сравнение при нулевой исходной позиции в инструменте. Сумма весов равна 10 000.
-pub fn compare(t: Trade, scenarios: &[Scenario]) -> Result<Variants<Assessment>, Error> {
+fn validate_weights(weights: impl Iterator<Item = u16>) -> Result<(), Error> {
     let mut remaining = 10_000_u16;
-    for s in scenarios {
-        if s.weight_bps == 0 || s.weight_bps > remaining {
+    for weight in weights {
+        if weight == 0 || weight > remaining {
             return Err(Error::InvalidWeights);
         }
-        remaining -= s.weight_bps;
+        remaining -= weight;
     }
     if remaining != 0 {
         return Err(Error::InvalidWeights);
     }
+    Ok(())
+}
+
+/// Сравнение при нулевой исходной позиции в инструменте. Сумма весов равна 10 000.
+pub fn compare(t: Trade, scenarios: &[Scenario]) -> Result<Variants<Assessment>, Error> {
+    validate_weights(scenarios.iter().map(|s| s.weight_bps))?;
     let mut basket = Vec::with_capacity(scenarios.len());
     let mut longs = Vec::with_capacity(scenarios.len());
     let mut shorts = Vec::with_capacity(scenarios.len());
