@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "tauri": "tauri",
-    "build": "tsc && cp ui/index.html ui/style.css dist/"
+    "build": "tsc && node --test tests/refresh.cjs && cp ui/index.html ui/style.css dist/"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.1",
