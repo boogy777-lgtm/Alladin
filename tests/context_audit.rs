@@ -233,3 +233,24 @@ fn the_unpaired_external_close_changes_meta_but_not_the_lagged_factor() -> Resul
     assert_eq!(j.evaluate(&m, gap, 0, &p)?, before);
     Ok(())
 }
+
+#[test]
+fn zero_correlation_has_no_direction_to_confirm() -> Result<()> {
+    let mut m = Market::open(":memory:")?;
+    let j = Journal::default();
+    load(&mut m, "X", [4, 8, 8, 16, 16, 32], 1)?;
+    // В первом окне приращения [1,0,1,0] и [1,1,0,0] ортогональны после центрирования.
+    let first = load(&mut m, "Y", [4, 8, 16, 16, 16, 36], 1)?;
+    let link = j.evaluate(&m, first, 0, &profile())?.r08.value.unwrap();
+    assert_eq!(link.previous, 0.0);
+    assert!(link.correlation > 0.0 && link.correlation < 0.2);
+    assert!(!link.stable);
+    let revised = load(&mut m, "Y", [4, 8, 16, 16, 16, 32], 2)?;
+    let flat = j.evaluate(&m, revised, 0, &profile())?.r08.value.unwrap();
+    assert_eq!(
+        (flat.previous, flat.correlation, flat.stable),
+        (0.0, 0.0, false)
+    );
+    assert_eq!(j.evaluate(&m, first, 0, &profile())?.r08.value, Some(link));
+    Ok(())
+}

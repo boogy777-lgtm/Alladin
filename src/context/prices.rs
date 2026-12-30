@@ -183,8 +183,7 @@ pub(super) fn link(a: Option<&View>, b: Option<&View>, p: &Profile) -> Factor<Li
         let (u, v) = (returns(&x)?, returns(&y)?);
         let previous = pearson(&u[..4], &v[..4])?;
         let correlation = pearson(&u[1..], &v[1..])?;
-        let stable =
-            previous.signum() == correlation.signum() && (previous - correlation).abs() <= 0.2;
+        let stable = previous * correlation > 0.0 && (previous - correlation).abs() <= 0.2;
         Ok(Factor::ready(
             x.known.max(y.known),
             Link {

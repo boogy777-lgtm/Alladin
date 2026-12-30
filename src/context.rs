@@ -107,7 +107,7 @@ impl Journal {
         };
         let events = self.visible(cut, decision, &p.source)?;
         Ok(Snapshot {
-            version: "context/1",
+            version: "context/2",
             profile: p.clone(),
             batch,
             cut,

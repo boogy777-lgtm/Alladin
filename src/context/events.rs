@@ -182,8 +182,8 @@ impl Journal {
                     let priority = |s: &Event| {
                         (
                             s.published,
-                            s.received,
                             matches!(s.data, Data::Status { online: false }),
+                            s.received,
                         )
                     };
                     if v.status.is_none_or(|old| priority(e) > priority(old)) {
@@ -208,23 +208,29 @@ pub(super) struct Visible<'a> {
 }
 
 impl Visible<'_> {
-    fn check(&self, events: &[&Event], now: i64, limit: i64) -> std::result::Result<i64, Quality> {
-        if self
-            .status
-            .is_some_and(|e| matches!(e.data, Data::Status { online: false }))
-        {
-            return Err(Quality::Offline);
+    fn feed_known(&self, limit: i64) -> std::result::Result<i64, Quality> {
+        if let Some(status) = self.status {
+            if matches!(status.data, Data::Status { online: false }) {
+                return Err(Quality::Offline);
+            }
+            if status.received - status.published > limit {
+                return Err(Quality::Delayed);
+            }
+            return Ok(status.received);
         }
+        Ok(0)
+    }
+
+    fn check(&self, events: &[&Event], now: i64, limit: i64) -> std::result::Result<i64, Quality> {
+        let mut known = self.feed_known(limit)?;
         if events.is_empty() {
             return Err(Quality::Missing);
         }
-        let mut known = self.status.map_or(0, |e| e.received);
         for e in events {
             let end = match e.data {
-                Data::Future { expires, .. } => expires,
                 Data::Calendar { end, .. } => end,
                 Data::News { until, .. } => until,
-                Data::Status { .. } => unreachable!(),
+                _ => unreachable!(),
             };
             // Истёкшие записи не блокируют новые действующие сведения.
             if end > now && e.received - e.published > limit {
@@ -236,15 +242,22 @@ impl Visible<'_> {
     }
 
     pub(super) fn future(&self, now: i64, limit: i64) -> Factor<Future> {
-        // Один снимок активного контракта за момент публикации.
-        let mut rows = self.futures.clone();
-        rows.sort_unstable_by_key(|e| e.published);
-        let selected = &rows[rows.len().saturating_sub(1)..];
-        let known = match self.check(selected, now, limit) {
+        let mut known = match self.feed_known(limit) {
             Ok(t) => t,
             Err(q) => return Factor::absent(q, Some(now)),
         };
-        let e = selected[0];
+        // Один снимок активного контракта за момент публикации.
+        let mut rows = self.futures.clone();
+        rows.sort_unstable_by_key(|e| e.published);
+        let Some((e, earlier)) = rows.split_last() else {
+            return Factor::absent(Quality::Missing, Some(now));
+        };
+        if rows[rows.len().saturating_sub(3)..]
+            .windows(2)
+            .any(|p| p[0].published == p[1].published)
+        {
+            return Factor::absent(Quality::Undefined, Some(now));
+        }
         let Data::Future {
             ref contract,
             expires,
@@ -259,24 +272,24 @@ impl Visible<'_> {
         if now >= expires {
             return Factor::absent(Quality::Expired, Some(now));
         }
+        // Даже после экспирации прежняя запись определяет факт смены контракта.
+        for observation in rows.iter().rev().take(2) {
+            if observation.received - observation.published > limit {
+                return Factor::absent(Quality::Delayed, Some(now));
+            }
+            known = known.max(observation.received);
+        }
         if now - e.published > limit {
             return Factor::absent(Quality::Stale, Some(now));
         }
-        let previous = rows.iter().rev().nth(1);
-        if rows[rows.len().saturating_sub(3)..]
-            .windows(2)
-            .any(|p| p[0].published == p[1].published)
-        {
-            return Factor::absent(Quality::Undefined, Some(now));
-        }
-        let rolled_from = previous.and_then(|old| match &old.data {
+        let rolled_from = earlier.last().and_then(|old| match &old.data {
             Data::Future {
                 contract: prior, ..
             } if prior != contract => Some(prior.clone()),
             _ => None,
         });
         Factor::ready(
-            previous.map_or(known, |old| known.max(old.received)),
+            known,
             Future {
                 id: e.id.clone(),
                 rev: e.rev,

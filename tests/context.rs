@@ -507,3 +507,117 @@ fn the_same_cut_drives_p5_and_p6_after_a_late_price_and_news_revision() -> Resul
     }
     Ok(())
 }
+
+#[test]
+fn outage_requires_a_newer_timely_recovery_even_when_messages_arrive_out_of_order() -> Result<()> {
+    let mut m = Market::open(":memory:")?;
+    let batch = sync(&mut m, 480, &quotes(false)[..8], &quotes(true)[..8])?;
+    let mut j = Journal::default();
+    let p = profile();
+    let status = |id: &str, published, received, online| {
+        json!([{"source":"SIM","id":id,"rev":1,"published":published,"received":received,
+            "data":{"Status":{"online":online}}}])
+        .to_string()
+    };
+    j.import_json(EVENTS)?;
+    let outage = j.import_json(&status("down", 370, 371, false))?;
+    let tied = j.import_json(&status("up", 370, 372, true))?;
+    let delayed = j.import_json(&status("late", 390, 471, true))?;
+    let restored = j.import_json(&status("ok", 400, 480, true))?;
+    let future = j.import_json(&status("next", 401, 481, false))?;
+    for (cut, quality) in [
+        (outage, Quality::Offline),
+        (tied, Quality::Offline),
+        (delayed, Quality::Delayed),
+        (restored, Quality::Ready),
+        (future, Quality::Ready),
+    ] {
+        let s = j.evaluate(&m, batch, cut, &p)?;
+        event_quality(&s, quality);
+        price_quality(&s, Quality::Ready);
+        if quality == Quality::Ready {
+            assert_eq!([s.r06.known, s.r07.known, s.r09.known], [Some(480); 3]);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn two_current_contracts_at_the_same_instant_have_no_order_even_if_one_expired() -> Result<()> {
+    let mut m = Market::open(":memory:")?;
+    let batch = sync(&mut m, 480, &quotes(false)[..8], &quotes(true)[..8])?;
+    let contract = |id: &str, expires| {
+        json!({"source":"SIM","id":id,"rev":1,"published":425,"received":430,
+            "data":{"Future":{"contract":id,"price":100,"spot":99,"expires":expires}}})
+    };
+    for [first, second] in [[480, 900], [900, 480]] {
+        let mut j = Journal::default();
+        let cut =
+            j.import_json(&json!([contract("A", first), contract("B", second)]).to_string())?;
+        let f = j.evaluate(&m, batch, cut, &profile())?.r06;
+        assert_eq!((f.quality, f.value), (Quality::Undefined, None));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_roll_depends_on_timely_receipt_of_the_previous_contract() -> Result<()> {
+    let mut m = Market::open(":memory:")?;
+    let batch = sync(&mut m, 480, &quotes(false)[..8], &quotes(true)[..8])?;
+    let future = |id: &str, published, received| {
+        json!({"source":"SIM","id":id,"rev":1,"published":published,"received":received,
+            "data":{"Future":{"contract":id,"price":100,"spot":99,"expires":700}}})
+    };
+    for expires in [420, 700] {
+        let mut j = Journal::default();
+        let mut a = future("A", 300, 390);
+        a["data"]["Future"]["expires"] = json!(expires);
+        let delayed = j.import_json(&json!([a, future("B", 459, 460)]).to_string())?;
+        let restored = j.import_json(&json!([future("C", 479, 480)]).to_string())?;
+        let first = j.evaluate(&m, batch, delayed, &profile())?.r06;
+        assert_eq!((first.quality, first.value), (Quality::Delayed, None));
+        let next = j.evaluate(&m, batch, restored, &profile())?.r06;
+        assert_eq!(next.value.unwrap().rolled_from.as_deref(), Some("B"));
+    }
+    Ok(())
+}
+
+#[test]
+fn events_and_expiry_advance_during_a_total_price_outage() -> Result<()> {
+    let mut m = Market::open(":memory:")?;
+    let mut j = Journal::default();
+    let cut = j.import_json(EVENTS)?;
+    let p = profile();
+    let eval = |db: &Market, batch| j.evaluate(db, batch, cut, &p);
+
+    // Обе площадки недоступны уже при первом открытии.
+    let empty = m.observe_at(360)?;
+    let original = eval(&m, empty)?;
+    price_quality(&original, Quality::Missing);
+    assert_eq!(original.r09.quality, Quality::Missing);
+    assert_eq!(original.r06.value.as_ref().unwrap().seconds_left, 60);
+    assert_eq!(m.observe_at(360)?, empty);
+    assert!(m.observe_at(359).is_err());
+    assert_eq!(m.sync(375, &[])?, empty);
+    let release = m.observe_at(375)?;
+    assert_eq!(eval(&m, release)?.r09.value.unwrap()[0].surprise, Some(10));
+    let expiry = m.observe_at(420)?;
+    assert_eq!(eval(&m, expiry)?.r06.quality, Quality::Expired);
+    assert_eq!(m.as_of(419)?, Some(release));
+
+    // Восстановление обеих площадок при том же времени даёт отдельный срез.
+    let (a, b) = (quotes(false), quotes(true));
+    let both = sync(&mut m, 420, &a[..7], &b[..7])?;
+    assert!(both > expiry);
+    assert_eq!(m.observe_at(420)?, both);
+    let ready = eval(&m, both)?;
+    price_quality(&ready, Quality::Ready);
+    let missed = m.observe_at(480)?;
+    price_quality(&eval(&m, missed)?, Quality::Gap);
+    let restored = sync(&mut m, 480, &a[7..8], &b[7..8])?;
+    price_quality(&eval(&m, restored)?, Quality::Ready);
+    price_quality(&eval(&m, expiry)?, Quality::Missing);
+    assert_eq!(eval(&m, empty)?, original);
+    assert_eq!(eval(&m, both)?, ready);
+    Ok(())
+}
