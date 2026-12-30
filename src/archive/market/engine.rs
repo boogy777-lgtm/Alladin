@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-const TABLES: &str = "
+pub(super) const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS plans(version INTEGER PRIMARY KEY, config TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS active_plan(
     id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL,
@@ -184,6 +184,31 @@ fn checksum(instance: &str, batch: i64, raw: &str) -> i64 {
 // При исправлении возвращаемся к последней точке до первого изменённого окна.
 // Пропуски и незавершённые группы никогда не входят в сохранённый префикс.
 fn restore(db: &Connection, key: &str, view: &View, instance: &str, period: u32) -> Result<State> {
+    Ok(load_point(db, key, view, instance, |state: &State| {
+        if !state.ema.valid_for(period)
+            || state.ema.count() > state.consumed as u64
+            || (state.ema.count() == 0) != state.closed.is_none()
+            || state.closed.is_some() != state.known.is_some()
+            || state.closed > Some(state.through)
+            || state.known < state.closed
+            || state.known > Some(view.decision)
+        {
+            return None;
+        }
+        Some((state.consumed, state.through))
+    })?
+    .unwrap_or_default())
+}
+
+// Таблица схемы 2 хранит непрозрачный JSON. Префикс instance разделяет
+// версии алгоритмов и не даёт прочитать состояние одного блока как другое.
+pub(super) fn load_point<T: serde::de::DeserializeOwned>(
+    db: &Connection,
+    key: &str,
+    view: &View,
+    instance: &str,
+    cursor: impl Fn(&T) -> Option<(usize, i64)>,
+) -> Result<Option<T>> {
     let mut q = db.prepare_cached(
         "SELECT batch,state,checksum FROM ema_points WHERE instance=? AND batch<=? ORDER BY batch DESC",
     )?;
@@ -196,20 +221,16 @@ fn restore(db: &Connection, key: &str, view: &View, instance: &str, period: u32)
         if stored != checksum(instance, batch, raw) {
             continue;
         }
-        let Ok(state) = serde_json::from_str::<State>(raw) else {
+        let Ok(state) = serde_json::from_str::<T>(raw) else {
             continue;
         };
-        if state.consumed == 0
-            || state.consumed > view.calendar.data.len()
-            || view.calendar.data[state.consumed - 1].end != state.through
-            || state.through > view.decision
-            || !state.ema.valid_for(period)
-            || state.ema.count() > state.consumed as u64
-            || (state.ema.count() == 0) != state.closed.is_none()
-            || state.closed.is_some() != state.known.is_some()
-            || state.closed > Some(state.through)
-            || state.known < state.closed
-            || state.known > Some(view.decision)
+        let Some((consumed, through)) = cursor(&state) else {
+            continue;
+        };
+        if consumed == 0
+            || consumed > view.calendar.data.len()
+            || view.calendar.data[consumed - 1].end != through
+            || through > view.decision
         {
             continue;
         }
@@ -221,12 +242,25 @@ fn restore(db: &Connection, key: &str, view: &View, instance: &str, period: u32)
                      SELECT 1 FROM versions old WHERE old.name=v.name AND old.start=v.start
                      AND old.batch<=?2 AND old.rev>v.rev))",
             )?
-            .query_row(params![key, batch, view.batch, state.through], |r| r.get(0))?;
+            .query_row(params![key, batch, view.batch, through], |r| r.get(0))?;
         if !changed {
-            return Ok(state);
+            return Ok(Some(state));
         }
     }
-    Ok(State::default())
+    Ok(None)
+}
+
+pub(super) fn save_point(
+    db: &Connection,
+    instance: &str,
+    batch: i64,
+    state: &impl Serialize,
+) -> Result<()> {
+    let raw = serde_json::to_string(state)?;
+    let sum = checksum(instance, batch, &raw);
+    db.prepare_cached("INSERT OR REPLACE INTO ema_points VALUES(?,?,?,?)")?
+        .execute(params![instance, batch, raw, sum])?;
+    Ok(())
 }
 
 fn calculate(db: &Connection, plan: &Plan, batch: i64, cache: bool) -> Result<Run> {
@@ -380,10 +414,7 @@ fn process_source(
             if cache && offset + bars.consumed > state.consumed {
                 state.consumed = offset + bars.consumed;
                 state.through = view.calendar.data[bars.consumed - 1].end;
-                let raw = serde_json::to_string(&state)?;
-                let sum = checksum(&instance, view.batch, &raw);
-                db.prepare_cached("INSERT OR REPLACE INTO ema_points VALUES(?,?,?,?)")?
-                    .execute(params![instance, view.batch, raw, sum])?;
+                save_point(db, &instance, view.batch, &state)?;
             }
             let value = match (bars.gap, state.ema.value()) {
                 (Some(start), _) => Value::Gap { start },

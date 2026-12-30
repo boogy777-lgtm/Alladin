@@ -5,7 +5,7 @@ use std::fmt;
 const PERIOD: u32 = 200;
 const SCALE: i128 = 1_000_000;
 const HORIZON: u8 = 12;
-const DISTANCE: i128 = 10;
+const DISTANCE: i64 = 10;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Bar {
@@ -86,11 +86,25 @@ impl Ema {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-enum Reaction {
+pub enum Reaction {
     Pending,
     Bounce,
     Break,
     Timeout,
+}
+
+impl Reaction {
+    pub(crate) fn classify(bounce: bool, confirmed_break: bool, expired: bool) -> Self {
+        if bounce {
+            Self::Bounce
+        } else if confirmed_break {
+            Self::Break
+        } else if expired {
+            Self::Timeout
+        } else {
+            Self::Pending
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -126,15 +140,11 @@ impl Episode {
             let close = i128::from(bar.close) * SCALE;
             self.pierced |= i128::from(bar.low) * SCALE < lo;
             self.returned |= self.pierced && close >= lo;
-            self.reaction = if close > hi {
-                Reaction::Bounce
-            } else if close < lo && self.previous_below {
-                Reaction::Break
-            } else if self.bars_seen + 1 == HORIZON {
-                Reaction::Timeout
-            } else {
-                Reaction::Pending
-            };
+            self.reaction = Reaction::classify(
+                close > hi,
+                close < lo && self.previous_below,
+                self.bars_seen + 1 == HORIZON,
+            );
             self.previous_below = close < lo;
         }
         // The contact is known only at its close. Its high and low cannot fill the plan.
@@ -150,18 +160,41 @@ impl Episode {
 }
 
 fn first_hit(bar: Bar, entry: i64) -> Path {
+    match first_boundary(bar, entry, DISTANCE, DISTANCE) {
+        Boundary::Upper => Path::Target,
+        Boundary::Lower => Path::Stop,
+        Boundary::Ambiguous => Path::Ambiguous,
+        Boundary::Pending => Path::Pending,
+        Boundary::Timeout => Path::Timeout,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Boundary {
+    Pending,
+    Upper,
+    Lower,
+    Ambiguous,
+    Timeout,
+}
+
+/// В схеме 1 верхняя граница называется Target, нижняя — Stop.
+pub(crate) fn first_boundary(bar: Bar, entry: i64, upper: i64, lower: i64) -> Boundary {
     let delta = |price: i64| i128::from(price) - i128::from(entry);
-    if delta(bar.open) >= DISTANCE {
-        return Path::Target;
+    if delta(bar.open) >= i128::from(upper) {
+        return Boundary::Upper;
     }
-    if delta(bar.open) <= -DISTANCE {
-        return Path::Stop;
+    if delta(bar.open) <= -i128::from(lower) {
+        return Boundary::Lower;
     }
-    match (delta(bar.high) >= DISTANCE, delta(bar.low) <= -DISTANCE) {
-        (true, true) => Path::Ambiguous,
-        (true, false) => Path::Target,
-        (false, true) => Path::Stop,
-        (false, false) => Path::Pending,
+    match (
+        delta(bar.high) >= i128::from(upper),
+        delta(bar.low) <= -i128::from(lower),
+    ) {
+        (true, true) => Boundary::Ambiguous,
+        (true, false) => Boundary::Upper,
+        (false, true) => Boundary::Lower,
+        (false, false) => Boundary::Pending,
     }
 }
 
