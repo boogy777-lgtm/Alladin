@@ -2,7 +2,11 @@
 pub mod analysis;
 pub mod archive;
 pub use archive::market::engine;
+pub mod bands;
+pub mod episodes;
 pub mod frames;
+pub mod geometry;
 pub mod plan;
 pub mod portfolio;
 pub mod risk;
+pub use archive::market::study;

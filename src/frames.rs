@@ -27,11 +27,31 @@ pub enum Partial {
     Drop,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Closed {
     pub bar: Bar,
     pub end: i64,
     pub known: i64,
+}
+
+impl Closed {
+    /// Проверка порядка и времени доступности перед изменением состояния блока.
+    pub(crate) fn after(mut self, previous: Option<Self>) -> Result<Self, String> {
+        let b = self.bar;
+        if b.ts < 0
+            || b.ts >= self.end
+            || self.known < self.end
+            || previous.is_some_and(|p| p.end > b.ts)
+            || b.high < b.open.max(b.close)
+            || b.low > b.open.min(b.close)
+        {
+            return Err("invalid or overlapping candle".into());
+        }
+        if let Some(p) = previous {
+            self.known = self.known.max(p.known);
+        }
+        Ok(self)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
