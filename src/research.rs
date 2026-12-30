@@ -322,13 +322,19 @@ fn compare(
     }
     let eligible = result.total - result.pending - result.undefined;
     result.abstained = eligible - reference.len();
-    result.coverage = (eligible > 0).then(|| reference.len() as f64 / eligible as f64);
+    if eligible > 0 {
+        result.coverage = Some(reference.len() as f64 / eligible as f64);
+    }
     result.reference = metrics::score(&reference);
     let primary = winner.is_some() && target == Target::FirstBoundary;
     if primary {
         let [plain, wedge] = result.by_wedge.map(|Counts(ns)| {
             let n = ns.iter().sum::<usize>();
-            (n > 0).then(|| ns[0] as f64 / n as f64)
+            if n == 0 {
+                None
+            } else {
+                Some(ns[0] as f64 / n as f64)
+            }
         });
         result.upper_share_change = wedge.zip(plain).map(|(w, p)| w - p);
     }

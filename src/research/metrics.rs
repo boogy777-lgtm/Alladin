@@ -47,7 +47,10 @@ pub(super) fn score(rows: &[([f64; 3], usize)]) -> Option<Score> {
     let bins = totals.map(|class| {
         class.map(|(count, sum, hits)| {
             error += (sum - hits as f64).abs();
-            (count > 0).then(|| Bin {
+            if count == 0 {
+                return None;
+            }
+            Some(Bin {
                 n: count,
                 mean: sum / count as f64,
                 frequency: hits as f64 / count as f64,
