@@ -7,8 +7,13 @@ import assert from "node:assert/strict";
 const app="ru.alladin.demo";
 const adb=(...args)=>execFileSync("adb",args,{timeout:15000}).toString().trim();
 const shot=async name=>{
-  await delay(350);
+  // На программном GPU отрисовка Android отстаёт от обновления DOM.
+  if(name!=="failure") {
+    await evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))");
+    await delay(1800);
+  }
   writeFileSync("screens/"+name+".png",execFileSync("adb",["exec-out","screencap","-p"],{maxBuffer:12e6}));
+  console.log("screenshot",name);
 };
 async function until(test,description,seconds=60) {
   const end=Date.now()+seconds*1000;
@@ -27,16 +32,27 @@ async function launch() {
     try {return adb("shell","pidof","-s",app);} catch {return null;}
   },"PID приложения");
   adb("forward","tcp:9222","localabstract:webview_devtools_remote_"+pid);
-  const endpoint=await until(async()=>{
+  // При холодном старте DevTools может анонсировать вкладку до замены
+  // начального документа. Повторяем только подключение, не команды приложения.
+  await until(async()=>{
+    let endpoint;
     try {
       const tabs=await (await fetch("http://127.0.0.1:9222/json/list")).json();
-      return tabs.find(t=>t.type==="page" && t.url!=="about:blank")?.webSocketDebuggerUrl;
-    } catch {return null;}
-  },"WebView");
-  const url=new URL(endpoint);
-  url.host="127.0.0.1:9222";
-  socket=new WebSocket(url);
-  await new Promise((ok,fail)=>{socket.onopen=ok;socket.onerror=fail;});
+      endpoint=tabs.find(t=>t.type==="page" && t.url && t.url!=="about:blank")?.webSocketDebuggerUrl;
+    } catch {return false;}
+    if(!endpoint) return false;
+    const url=new URL(endpoint);
+    url.host="127.0.0.1:9222";
+    socket=new WebSocket(url);
+    try {
+      await new Promise((ok,fail)=>{socket.onopen=ok;socket.onerror=fail;});
+      if(await evaluate('document.readyState==="complete" && !!document.querySelector("#screen") && !!window.__TAURI__?.core')) return true;
+    } catch(e) {
+      console.warn("Ожидание документа WebView",String(e));
+    }
+    socket.close();
+    return false;
+  },"готовый документ WebView");
 }
 let seq=0;
 function evaluate(expression) {
@@ -108,9 +124,11 @@ try {
   await shot("03-chart");
   adb("shell","input","keyevent","4");
   await visible('[data-side="long"][aria-pressed="true"]');
+  console.log("Android KEYCODE_BACK → Long OK");
   await click('[data-op="save"]');
   await visible(".receipt");
   await shot("04-saved");
+  console.log("force-stop and reopen");
   socket.close();
   adb("shell","am","force-stop",app);
   const reopen=performance.now();
@@ -159,6 +177,7 @@ try {
   }
   await visible(".observed");
   assert.match(await evaluate("document.body.innerText"),/Спорный исход/);
+  await evaluate('document.querySelectorAll(".observed")[2].scrollIntoView({block:"center"})');
   await shot("10-ambiguous");
   console.log("WebView → Tauri → SQLite: 2 instruments, native Back, cold reopen, fact and correction OK");
 } catch(e) {
