@@ -283,8 +283,64 @@ impl Market {
         Ok(batch)
     }
 
+    /// Явная фиксация времени решения при отказе поставщиков цен или между сессиями.
+    /// Повтор того же момента не создаёт срез. Пустая поставка sync остаётся пустой.
+    pub fn observe_at(&mut self, decision: i64) -> Result<i64> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (previous, cutoff) = last_cut(&tx)?;
+        if previous != 0 && decision == cutoff {
+            return Ok(previous);
+        }
+        let batch = previous.checked_add(1).ok_or("batch overflow")?;
+        record_cut(&tx, batch, cutoff, decision)?;
+        tx.commit()?;
+        Ok(batch)
+    }
+
     pub fn replay(&self, key: &str, batch: i64) -> Result<View> {
         view(&self.0, key, batch)
+    }
+
+    /// Время общего среза известно даже при отказе обоих ценовых рядов.
+    pub(crate) fn decision_at(&self, batch: i64) -> Result<i64> {
+        cut_time(&self.0, batch)
+    }
+
+    /// Короткое окно контекста. Сохраняет пропуски и исходный момент решения,
+    /// в том числе при выборке ряда со сдвигом по времени.
+    pub(crate) fn tail(
+        &self,
+        key: &str,
+        batch: i64,
+        until: Option<i64>,
+        count: usize,
+    ) -> Result<Option<View>> {
+        let mut v = match timeline(&self.0, key, batch) {
+            Ok(v) => v,
+            Err(e)
+                if matches!(
+                    e.downcast_ref::<rusqlite::Error>(),
+                    Some(rusqlite::Error::QueryReturnedNoRows)
+                ) =>
+            {
+                return Ok(None)
+            }
+            Err(e) => return Err(e),
+        };
+        let end = until.unwrap_or(v.decision).min(v.decision);
+        let windows = &mut v.calendar.data;
+        let n = windows.partition_point(|w| w.end <= end);
+        // В контексте одновременно живут до трёх выборок. Не удерживаем
+        // буфер полного расписания ради последних шести окон каждой из них.
+        *windows = windows[n.saturating_sub(count)..n].to_vec();
+        if let (Some(first), Some(last)) = (windows.first(), windows.last()) {
+            let start = first.start;
+            let end = last.end;
+            read_range(&self.0, key, &mut v, start, end)?;
+        }
+        Ok(Some(v))
     }
 
     /// Last completed cut, also suitable for a point-in-time join across series.
@@ -297,15 +353,27 @@ impl Market {
     }
 }
 
-fn append(db: &Connection, decision: i64, packets: &[Packet<'_>], legacy: bool) -> Result<i64> {
-    let (previous, cutoff): (i64, i64) = db
+fn last_cut(db: &Connection) -> Result<(i64, i64)> {
+    Ok(db
         .query_row(
             "SELECT batch, decision FROM cuts ORDER BY batch DESC LIMIT 1",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?
-        .unwrap_or((0, 0));
+        .unwrap_or((0, 0)))
+}
+
+fn record_cut(db: &Connection, batch: i64, cutoff: i64, decision: i64) -> Result<()> {
+    if decision < cutoff {
+        return Err("decision clock moved backwards".into());
+    }
+    db.execute("INSERT INTO cuts VALUES(?,?)", [batch, decision])?;
+    Ok(())
+}
+
+fn append(db: &Connection, decision: i64, packets: &[Packet<'_>], legacy: bool) -> Result<i64> {
+    let (previous, cutoff) = last_cut(db)?;
     let batch = previous.checked_add(1).ok_or("batch overflow")?;
     let mut changed = false;
     let mut seen = HashSet::with_capacity(packets.len());
@@ -376,10 +444,7 @@ fn append(db: &Connection, decision: i64, packets: &[Packet<'_>], legacy: bool) 
     if !changed {
         return Ok(previous);
     }
-    if decision < cutoff {
-        return Err("decision clock moved backwards".into());
-    }
-    db.execute("INSERT INTO cuts VALUES(?,?)", [batch, decision])?;
+    record_cut(db, batch, cutoff, decision)?;
     // A replacement calendar may not silently orphan or invalidate earlier quotes.
     for packet in packets.iter().filter(|p| p.calendar.is_some()) {
         view(db, packet.key, batch)?;
@@ -445,7 +510,7 @@ fn schedule(db: &Connection, key: &str, batch: i64, series: &Series) -> Result<C
          WHERE name=? AND start=? AND batch<=? ORDER BY rev DESC LIMIT 1",
     )?;
     let mut rows = q.query(params![key, CALENDAR, batch])?;
-    let calendar: Calendar = decode(rows.next()?.ok_or("no calendar at this cut")?)?;
+    let calendar: Calendar = decode(rows.next()?.ok_or(rusqlite::Error::QueryReturnedNoRows)?)?;
     validate_calendar(series, &calendar.data)?;
     Ok(calendar)
 }
@@ -456,10 +521,16 @@ fn view(db: &Connection, key: &str, batch: i64) -> Result<View> {
     Ok(result)
 }
 
+fn cut_time(db: &Connection, batch: i64) -> Result<i64> {
+    Ok(
+        db.query_row("SELECT decision FROM cuts WHERE batch=?", [batch], |r| {
+            r.get(0)
+        })?,
+    )
+}
+
 fn timeline(db: &Connection, key: &str, batch: i64) -> Result<View> {
-    let decision = db.query_row("SELECT decision FROM cuts WHERE batch=?", [batch], |r| {
-        r.get(0)
-    })?;
+    let decision = cut_time(db, batch)?;
     let spec = db.query_row("SELECT spec FROM series WHERE name=?", [key], |r| {
         r.get::<_, String>(0)
     })?;
@@ -485,6 +556,10 @@ fn load_quotes(db: &Connection, key: &str, target: &mut View, from: usize) -> Re
     } else {
         return Ok(());
     };
+    read_range(db, key, target, start, i64::MAX)
+}
+
+fn read_range(db: &Connection, key: &str, target: &mut View, start: i64, end: i64) -> Result<()> {
     let mut slots: Vec<_> = target
         .calendar
         .data
@@ -497,7 +572,7 @@ fn load_quotes(db: &Connection, key: &str, target: &mut View, from: usize) -> Re
         })
         .collect();
     let mut q = db.prepare(LATEST)?;
-    let mut rows = q.query(params![key, target.batch, start, i64::MAX])?;
+    let mut rows = q.query(params![key, target.batch, start, end])?;
     while let Some(row) = rows.next()? {
         let observation: Revision<Candle> = decode(row)?;
         let index = slots
@@ -516,3 +591,55 @@ fn load_quotes(db: &Connection, key: &str, target: &mut View, from: usize) -> Re
 const LATEST: &str = "SELECT max(rev),confirmed,received,data FROM versions
     WHERE name=?1 AND start>=?3 AND start<?4 AND batch<=?2
     GROUP BY start ORDER BY start";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_context_views_release_the_full_calendar_buffer() -> Result<()> {
+        let mut m = Market::open(":memory:")?;
+        let series = Series {
+            source: "SIM".into(),
+            venue: "TEST".into(),
+            instrument: "A".into(),
+            mode: "REG".into(),
+            period_seconds: 300,
+            currency: "RUB".into(),
+            calendar: "UTC".into(),
+            adjustment: Adjustment::Raw,
+        };
+        let calendar = Calendar {
+            rev: 1,
+            confirmed: Some(0),
+            received: 0,
+            data: (0..20_100)
+                .map(|i| Window {
+                    start: i * 300,
+                    end: (i + 1) * 300,
+                    tick_micros: 1,
+                    units_per_base: 1,
+                })
+                .collect(),
+        };
+        let batch = m.sync(
+            20_100 * 300,
+            &[Packet {
+                key: "A",
+                series: &series,
+                calendar: Some(&calendar),
+                observations: &[],
+            }],
+        )?;
+        for end in [0, 3, 20_099, 20_100] {
+            let v = m.tail("A", batch, Some(end * 300), 6)?.unwrap();
+            let n = end as usize;
+            assert_eq!(v.calendar.data, calendar.data[n.saturating_sub(6)..n]);
+            assert_eq!(v.slots.len(), n.min(6));
+            let capacity = v.calendar.data.capacity();
+            println!("end={end}, capacity={capacity}");
+            assert!(capacity <= 6);
+        }
+        Ok(())
+    }
+}

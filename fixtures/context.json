@@ -1,0 +1,14 @@
+[
+  {"source":"SIM","id":"front-1","rev":1,"published":350,"received":351,
+   "data":{"Future":{"contract":"DEMO-03","expires":420,"price":1010000,"spot":1000000,"open_interest":700}}},
+  {"source":"SIM","id":"session","rev":1,"published":60,"received":60,
+   "data":{"Calendar":{"kind":"Session","start":60,"end":600}}},
+  {"source":"SIM","id":"holiday","rev":1,"published":60,"received":61,
+   "data":{"Calendar":{"kind":"Holiday","start":600,"end":840}}},
+  {"source":"SIM","id":"report","rev":1,"published":60,"received":61,
+   "data":{"Calendar":{"kind":"Earnings","start":360,"end":480,"release":"report"}}},
+  {"source":"SIM","id":"report","rev":1,"published":360,"received":375,
+   "data":{"News":{"actual":110,"expected":100,"until":540}}},
+  {"source":"SIM","id":"front-2","rev":1,"published":425,"received":430,
+   "data":{"Future":{"contract":"DEMO-06","expires":900,"price":990000,"spot":1000000,"option_volume":43}}}
+]
