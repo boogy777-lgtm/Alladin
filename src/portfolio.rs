@@ -5,7 +5,7 @@
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
-const PPM: i64 = 1_000_000;
+pub(crate) const PPM: i64 = 1_000_000;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -77,7 +77,7 @@ impl Position {
         }
     }
 
-    fn units(&self, lots: i64) -> Result<i64, Error> {
+    pub(crate) fn units(&self, lots: i64) -> Result<i64, Error> {
         lots.checked_mul(i64::from(self.units_per_lot))
             .ok_or(Error::Overflow)
     }
@@ -99,6 +99,17 @@ impl Portfolio {
     /// Остаток и позиции одной валюты складываются до перевода в базовую.
     /// Округление один раз для всего портфеля, ровно половина — от нуля.
     pub fn value_at(&self, at: i64) -> Result<i64, Error> {
+        let total = self.value_ppm_at(at)?;
+        let scale = i128::from(PPM);
+        let rounded = total
+            .checked_add(total.signum() * (scale / 2))
+            .ok_or(Error::Overflow)?
+            / scale;
+        i64::try_from(rounded).map_err(|_| Error::Overflow)
+    }
+
+    /// Разность между двумя оценками берут до округления валютных остатков.
+    pub(crate) fn value_ppm_at(&self, at: i64) -> Result<i128, Error> {
         if self.schema != 1
             || self.revision == 0
             || self.observed_at < 0
@@ -142,12 +153,7 @@ impl Portfolio {
         if !currencies.contains(&self.base) {
             return Err(Error::InvalidCurrency(self.base.clone()));
         }
-        let scale = i128::from(PPM);
-        let rounded = total
-            .checked_add(total.signum() * (scale / 2))
-            .ok_or(Error::Overflow)?
-            / scale;
-        i64::try_from(rounded).map_err(|_| Error::Overflow)
+        Ok(total)
     }
 
     /// Положительное изменение означает покупку, отрицательное — продажу.
