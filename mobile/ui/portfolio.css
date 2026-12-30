@@ -1,0 +1,19 @@
+.ledger-value { display:grid; gap:.3rem; margin:.8rem 0 }
+.ledger-value span { color:var(--muted); font-size:.86rem }
+.ledger-value strong { color:var(--lime); font-size:1.75rem; overflow-wrap:anywhere; letter-spacing:-.03em }
+.ledger-enable { display:flex; align-items:center; gap:.65rem; min-height:48px; font-weight:600 }
+.ledger-enable input { flex:none; width:1.3rem; height:1.3rem; min-height:0; accent-color:var(--lime) }
+.ledger fieldset { min-width:0; border:0; padding:0; margin:1.3rem 0; display:grid; gap:.5rem }
+.ledger legend { font-weight:650; font-size:1.1rem; padding:0; margin-bottom:.65rem }
+.ledger-field { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); align-items:center;
+  gap:.65rem; font-size:.93rem; color:var(--muted); line-height:1.25; overflow-wrap:anywhere }
+.ledger-field :is(input,select) { width:100%; min-width:0; font-size:1rem; color:var(--text); min-height:46px; padding:.45rem;
+  font-variant-numeric:tabular-nums; background:var(--panel); border:1px solid var(--line); border-radius:.6rem; text-align:right }
+.ledger-field input:focus { outline:2px solid var(--lime); outline-offset:1px }
+.ledger-field :disabled { color:var(--muted); background:transparent; opacity:1 }
+.ledger-field input:user-invalid { border-color:var(--salmon) }
+.ledger input { scroll-margin-block:5rem 9rem }
+.ledger .primary { width:100% }
+@media (max-width:22rem) {
+  .ledger-field { grid-template-columns: minmax(0,1fr); gap:.25rem; margin-bottom:.25rem }
+}

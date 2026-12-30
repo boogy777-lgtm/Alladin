@@ -11,4 +11,6 @@ pub mod plan;
 pub mod portfolio;
 pub mod risk;
 pub use archive::market::study;
+pub mod desk;
 pub mod research;
+pub mod training;

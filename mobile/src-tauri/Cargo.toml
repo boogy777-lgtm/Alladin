@@ -16,3 +16,12 @@ alladin = { path = "../.." }
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 tauri = "=2.13.1"
+
+# В учебном debug APK оптимизируем воспроизведение 96 прошлых эпизодов.
+# Проверки переполнения и debug_assertions оставляем включёнными.
+[profile.dev.package.alladin]
+opt-level = 2
+[profile.dev.package.serde_json]
+opt-level = 2
+[profile.dev.package.libsqlite3-sys]
+opt-level = 2

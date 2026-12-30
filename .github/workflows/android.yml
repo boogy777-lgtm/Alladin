@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['mobile/**', 'tools/build-apk.sh', '.github/workflows/android.yml', 'src/**', 'fixtures/**', 'Cargo.*']
+    paths: ['mobile/**', 'tools/build-apk.sh', 'tools/webview.mjs', '.github/workflows/android.yml', 'src/**', 'fixtures/**', 'Cargo.*']
   pull_request:
-    paths: ['mobile/**', 'tools/build-apk.sh', '.github/workflows/android.yml', 'src/**', 'fixtures/**', 'Cargo.*']
+    paths: ['mobile/**', 'tools/build-apk.sh', 'tools/webview.mjs', '.github/workflows/android.yml', 'src/**', 'fixtures/**', 'Cargo.*']
 permissions:
   contents: read
 
@@ -39,3 +39,45 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           path: mobile/out/
+
+  webview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build a separate debug APK for the emulator
+        run: |
+          rustup target add x86_64-linux-android
+          npm ci --prefix mobile --ignore-scripts --no-audit --no-fund
+          cargo fetch --locked --manifest-path mobile/src-tauri/Cargo.toml --target x86_64-linux-android
+          bash tools/build-apk.sh --emulator
+          git diff --exit-code -- mobile/src-tauri/Cargo.lock mobile/package-lock.json
+      - name: Run the offline app on Android 35
+        run: |
+          sudo chown "$USER" /dev/kvm
+          image="system-images;android-35;google_apis;x86_64"
+          sdkmanager "emulator" "$image"
+          echo no | avdmanager create avd --name Alladin --package "$image" --force
+          mkdir -p screens
+          "$ANDROID_HOME/emulator/emulator" -avd Alladin -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect -camera-back none > /tmp/avd.log 2>&1 &
+          trap 'tail -40 /tmp/avd.log; adb emu kill || true' EXIT
+          timeout 300 bash -c 'adb wait-for-device; until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
+          adb shell input keyevent 82
+          adb install mobile/out/Alladin-emulator.apk
+          adb shell dumpsys webviewupdate | grep -i 'Current WebView' || true
+          timeout 300 node tools/webview.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Android-35-WebView
+          path: screens/
+          if-no-files-found: warn
