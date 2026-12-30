@@ -333,7 +333,12 @@ impl Track {
         let armed = std::mem::replace(&mut self.armed, side);
         let Some(role) = armed else { return };
         if let Some(now) = side {
-            self.gaps += u64::from(now != role);
+            // Для движущейся EMA смена стороны может быть вызвана сдвигом
+            // полосы. При разрыве обе свечи целиком по разные стороны одной зоны.
+            if now != role && structure.last_bar().and_then(|b| self.zone.outside(b)) == Some(role)
+            {
+                self.gaps += 1;
+            }
             return;
         }
         self.contacts += 1;
@@ -423,6 +428,15 @@ impl Study {
                 bounds,
                 origins: vec![origin],
             };
+            // Отсеиваем занятый репер до объединения. Иначе сдвиг EMA
+            // к другой зоне исключит и эту независимую попытку.
+            if self
+                .tracks
+                .iter()
+                .any(|t| t.zone.overlaps(&z) || t.zone.shares_origin(&z))
+            {
+                return;
+            }
             if let Some(existing) = zones.iter_mut().find(|other| other.overlaps(&z)) {
                 existing.origins.extend(z.origins);
             } else {
@@ -469,19 +483,11 @@ impl Study {
 
     pub(crate) fn push(&mut self, mut c: Closed, cfg: &Settings) -> Result<(), String> {
         c.known = c.known.max(self.known.unwrap_or(0));
-        let zones = self.zones(cfg, c.bar.ts);
         let mut old = std::mem::take(&mut self.tracks);
         for track in old.extract_if(.., |t| t.active()) {
             self.tracks.push(track);
         }
-        let active = self.tracks.len();
-        for zone in zones {
-            if self.tracks[..active]
-                .iter()
-                .any(|t| t.zone.overlaps(&zone) || t.zone.shares_origin(&zone))
-            {
-                continue;
-            }
+        for zone in self.zones(cfg, c.bar.ts) {
             let t = if let Some(i) = old
                 .iter()
                 .position(|t| t.zone.origins[0].same_level(&zone.origins[0]))

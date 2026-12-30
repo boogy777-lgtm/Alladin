@@ -178,6 +178,10 @@ pub struct Structure {
 }
 
 impl Structure {
+    pub(crate) fn last_bar(&self) -> Option<crate::analysis::Bar> {
+        self.last.map(|c| c.bar)
+    }
+
     pub fn price(&self) -> Option<PriceAction> {
         self.price
     }

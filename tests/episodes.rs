@@ -446,3 +446,73 @@ fn all_ema_periods_on_m5_and_m15_match_p3_after_partitioned_import() -> Result<(
     }
     Ok(())
 }
+
+#[test]
+fn active_ema_does_not_hide_a_different_manual_zone() -> Result<()> {
+    for (sign, role) in [(1, Role::Support), (-1, Role::Resistance)] {
+        let mut cfg = settings();
+        cfg.periods = vec![3];
+        cfg.tolerance = 0;
+        cfg.manual[0].low = if sign > 0 { 111 } else { 86 };
+        cfg.manual[0].high = cfg.manual[0].low + 3;
+        // При знаке +1 цена касается EMA3 = 105, затем уходит за зону 111–114.
+        // К следующему контакту EMA3 = 112,5, но первая попытка ещё не завершена.
+        let rows = [100, 100, 100, 110, 105, 120, 112].map(|p| [100 + (p - 100) * sign; 4]);
+        let input = Input::new(&rows);
+        let mut m = Market::open(":memory:")?;
+        let first = input.sync(&mut m, 0, 6)?;
+        let (before, _) = m.resume_study("A", Frame::Native, first, &cfg)?;
+        assert_eq!((before.study.contacts, before.study.gaps), (1, 1));
+        let next = input.sync(&mut m, 6, 7)?;
+        let (after, steps) = m.resume_study("A", Frame::Native, next, &cfg)?;
+        assert_eq!(steps, 1);
+        assert_eq!(after, m.study("A", Frame::Native, next, &cfg)?);
+        assert_eq!(before, m.study("A", Frame::Native, first, &cfg)?);
+        assert_eq!((after.study.contacts, after.study.gaps), (2, 1));
+        let tracks = &after.study.tracks;
+        assert_eq!(tracks.len(), 2);
+        let ema = tracks[0].last.as_ref().unwrap();
+        let manual = tracks[1].last.as_ref().unwrap();
+        assert_eq!((ema.contact.end, manual.contact.end), (1500, 2100));
+        assert_eq!(manual.role, role);
+        assert!(matches!(
+            manual.zone.origins.as_slice(),
+            [Origin::Manual(_)]
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn gap_requires_both_ranges_to_clear_the_same_ema_band() -> Result<()> {
+    let cfg = Settings {
+        automatic: false,
+        periods: vec![3],
+        tolerance: 0,
+        ..Settings::default()
+    };
+    for sign in [1, -1] {
+        // EMA3 переходит со 100 на 150. При цене 120 предыдущая свеча
+        // 101–200 уже пересекала 150. Отдельно проверяем точное касание.
+        for (low, gaps) in [(101, 0), (150, 0), (151, 1)] {
+            let previous = if sign > 0 {
+                [low, 200, low, 200]
+            } else {
+                [-low, -low, -200, -200]
+            };
+            let mut rows = [[100 * sign; 4]; 5];
+            rows[3] = previous;
+            rows[4] = [120 * sign; 4];
+            let input = Input::new(&rows);
+            let mut m = Market::open(":memory:")?;
+            let first = input.sync(&mut m, 0, 4)?;
+            m.resume_study("A", Frame::Native, first, &cfg)?;
+            let cut = input.sync(&mut m, 4, 5)?;
+            let (after, steps) = m.resume_study("A", Frame::Native, cut, &cfg)?;
+            assert_eq!(steps, 1);
+            assert_eq!(after, m.study("A", Frame::Native, cut, &cfg)?);
+            assert_eq!((after.study.gaps, after.study.contacts), (gaps, 0));
+        }
+    }
+    Ok(())
+}

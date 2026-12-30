@@ -10,7 +10,7 @@ use crate::{
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
-pub const METHOD: &str = "episodes/1";
+pub const METHOD: &str = "episodes/2";
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Snapshot {
