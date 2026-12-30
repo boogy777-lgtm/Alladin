@@ -3,6 +3,7 @@
 //! already account for holidays, exchange breaks and shortened sessions.
 pub mod engine;
 pub mod study;
+mod trials;
 
 use super::{database_id, Archive, Result, APP_ID};
 use crate::analysis::Bar;
@@ -556,7 +557,9 @@ fn load_quotes(db: &Connection, key: &str, target: &mut View, from: usize) -> Re
     } else {
         return Ok(());
     };
-    read_range(db, key, target, start, i64::MAX)
+    // У закрытой свечи start < end <= decision. Не сканируем хвост
+    // будущих редакций при последовательном воспроизведении старых срезов.
+    read_range(db, key, target, start, target.decision)
 }
 
 fn read_range(db: &Connection, key: &str, target: &mut View, start: i64, end: i64) -> Result<()> {
