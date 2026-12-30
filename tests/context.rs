@@ -436,3 +436,74 @@ fn events_keep_the_archive_clock_when_both_price_sources_are_missing() -> Result
     assert!(j.evaluate(&m, t + 1, cut, &p).is_err());
     Ok(())
 }
+
+#[test]
+fn the_same_cut_drives_p5_and_p6_after_a_late_price_and_news_revision() -> Result<()> {
+    use alladin::{
+        analysis::Reaction,
+        episodes::{Manual, Settings},
+        frames::Frame,
+    };
+    let (a, b) = (quotes(false), quotes(true));
+    let mut m = Market::open(":memory:")?;
+    let mut journal = Journal::default();
+    let events = journal.import_json(EVENTS)?;
+    let config = Settings {
+        automatic: false,
+        periods: vec![],
+        manual: vec![Manual {
+            id: "R".into(),
+            revision: 1,
+            entered: 0,
+            low: 1020,
+            high: 1020,
+        }],
+        ..Default::default()
+    };
+    let c1 = sync(&mut m, 360, &a[..6], &b[..6])?;
+    let contact = m.resume_study("A", Frame::Native, c1, &config)?.0;
+    let context = journal.evaluate(&m, c1, events, &profile())?;
+    assert_eq!(
+        (contact.decision, contact.batch),
+        (context.decision, context.batch)
+    );
+    assert_eq!(contact.study.contacts, 1);
+    assert_eq!(
+        context.r05.value.as_ref().unwrap().speed.phase,
+        Phase::Shock
+    );
+    assert_eq!(context.r09.quality, Quality::Missing);
+    let c2 = sync(&mut m, 420, &a[6..7], &b[6..7])?;
+    let (broken, steps) = m.resume_study("A", Frame::Native, c2, &config)?;
+    assert_eq!(steps, 1);
+    assert_eq!(
+        broken.study.tracks[0].last.as_ref().unwrap().reaction,
+        Reaction::Break
+    );
+    let announced = journal.evaluate(&m, c2, events, &profile())?;
+    assert_eq!(announced.r09.value.as_ref().unwrap()[0].surprise, Some(10));
+
+    let mut replacement = a[5].clone();
+    replacement.rev = 2;
+    replacement.received = 441;
+    replacement.data.quote.as_mut().unwrap().ohlc = [1000; 4];
+    let c3 = sync(&mut m, 441, &[replacement], &[])?;
+    let update = journal.import_json(
+        r#"[{"source":"SIM","id":"report","rev":2,"published":431,
+        "received":440,"data":{"News":{"actual":90,"expected":100,"until":540}}}]"#,
+    )?;
+    let revised = m.resume_study("A", Frame::Native, c3, &config)?.0;
+    assert_eq!(revised, m.study("A", Frame::Native, c3, &config)?);
+    assert_eq!((revised.study.contacts, revised.study.gaps), (0, 1));
+    let changed = journal.evaluate(&m, c3, update, &profile())?;
+    assert_eq!(changed.r05.quality, Quality::Delayed);
+    assert_eq!(changed.r09.value.unwrap()[0].surprise, Some(-10));
+    for (old, prior) in [(contact, context), (broken, announced)] {
+        assert_eq!(old, m.study("A", Frame::Native, old.batch, &config)?);
+        assert_eq!(
+            prior,
+            journal.evaluate(&m, prior.batch, prior.cut, &profile())?
+        );
+    }
+    Ok(())
+}
