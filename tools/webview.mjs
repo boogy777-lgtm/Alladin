@@ -10,7 +10,7 @@ const shot=async name=>{
   // На программном GPU отрисовка Android отстаёт от обновления DOM.
   if(name!=="failure") {
     await evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))");
-    await delay(1800);
+    await delay(3500);
   }
   writeFileSync("screens/"+name+".png",execFileSync("adb",["exec-out","screencap","-p"],{maxBuffer:12e6}));
   console.log("screenshot",name);
@@ -101,7 +101,7 @@ try {
   assert.match(await evaluate('document.querySelector(\'[data-side="long"]\').textContent'),/60,15/);
   await shot("02-overview");
   await click('[data-side="long"]');
-  const elapsed=await evaluate(`(async()=>{
+  const refresh=await evaluate(`(async()=>{
     const sync=document.querySelector("#sync");
     const start=performance.now();
     sync.click();
@@ -114,14 +114,28 @@ try {
     const checked=performance.now();
     const notice=document.querySelector("#notice").textContent;
     if(notice!=="Новых данных нет") throw Error("Обновление не прошло: "+notice);
-    const chart=performance.now();
-    document.querySelector('[data-tab="chart"]').click();
-    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-    return {refresh:checked-start, chart:performance.now()-chart};
+    return checked-start;
   })()`);
-  console.log("WebView ms",elapsed);
+  // Важен именно переход по касанию. Программный click без активации
+  // пользователя иначе обрабатывается в истории навигации WebView.
+  const tap=await evaluate(`(()=>{
+    const tab=document.querySelector('[data-tab="chart"]');
+    const rect=tab.getBoundingClientRect();
+    tab.addEventListener("click",event=>{
+      if(!event.isTrusted) return;
+      const start=performance.now();
+      requestAnimationFrame(()=>requestAnimationFrame(()=>window.chartMs=performance.now()-start));
+    },{once:true});
+    return [Math.round((rect.x+rect.width/2)*devicePixelRatio),
+      Math.round((screen.height-innerHeight+rect.y+rect.height/2)*devicePixelRatio)];
+  })()`);
+  console.log("Android tap",tap);
+  adb("shell","input","tap",...tap.map(String));
   await visible(".price-plot svg");
+  const chart=await until(()=>evaluate("window.chartMs"),"касание вкладки График");
+  console.log("WebView ms",{refresh,chart});
   await shot("03-chart");
+  console.log("Before KEYCODE_BACK",await evaluate("[history.length,history.state?.nested,document.visibilityState]"));
   adb("shell","input","keyevent","4");
   await visible('[data-side="long"][aria-pressed="true"]');
   console.log("Android KEYCODE_BACK → Long OK");
@@ -181,9 +195,10 @@ try {
   await shot("10-ambiguous");
   console.log("WebView → Tauri → SQLite: 2 instruments, native Back, cold reopen, fact and correction OK");
 } catch(e) {
+  console.error(e);
   await shot("failure");
-  if(socket?.readyState===1) console.error(await evaluate("document.body.innerText.slice(0,2000)"));
-  console.error(adb("logcat","-d","-t","50","AndroidRuntime:E","chromium:E","*:S"));
+  if(socket?.readyState===1) console.error(await evaluate("document.body.innerText.slice(0,2000)").catch(String));
+  console.error(adb("logcat","-d","-s","ActivityTaskManager:I","AndroidRuntime:E","chromium:E","Tauri:E").slice(-3800));
   throw e;
 } finally {
   socket?.close();
