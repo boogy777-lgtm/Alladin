@@ -3,7 +3,7 @@
 use super::{load_quotes, timeline, Adjustment, Market, Result, View};
 use crate::{
     analysis::Ema,
-    frames::{aggregate, Frame},
+    frames::{aggregate_checked, Frame},
     plan::{Node, Plan},
 };
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -396,7 +396,7 @@ fn process_source(
             .map(|b| b.state.consumed)
             .min()
             .ok_or("unused frame")?;
-        let bars = aggregate(view, frame, from - offset)?;
+        let bars = aggregate_checked(view, frame, from - offset)?;
         for Block {
             id,
             period,

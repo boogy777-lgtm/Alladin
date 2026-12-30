@@ -177,3 +177,23 @@ fn rejects_future_slots_and_late_inputs_in_a_public_view() {
         assert!(aggregate(&bad, Frame::Native, 0).is_err(), "{change}");
     }
 }
+
+#[test]
+fn rejects_stale_adjustments_and_invalid_windows_in_public_views() {
+    let v = sample([0, 300, 600]);
+    for change in 0..6 {
+        let mut bad = v.clone();
+        let previous = bad.slots[0].clone();
+        let slot = &mut bad.slots[1];
+        match change {
+            0 => slot.observation.as_mut().unwrap().data.quote = None,
+            1 => slot.adjusted.as_mut().unwrap().close += 1,
+            2 => slot.window.tick_micros = 0,
+            3 => slot.window.units_per_base = 2,
+            4 => slot.observation.as_mut().unwrap().rev = 0,
+            _ => *slot = previous,
+        }
+        bad.calendar.data[1] = slot.window;
+        assert!(aggregate(&bad, Frame::Native, 0).is_err(), "{change}");
+    }
+}

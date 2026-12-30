@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     episodes::{Settings, Study},
-    frames::{aggregate, Frame},
+    frames::{aggregate_checked, Frame},
 };
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -83,7 +83,7 @@ fn calculate(
         None => (0, Study::new(cfg)?),
     };
     load_quotes(db, key, &mut view, offset)?;
-    let bars = aggregate(&view, frame, 0)?;
+    let bars = aggregate_checked(&view, frame, 0)?;
     let steps = bars.values.len();
     for bar in bars.values {
         study.push(bar, cfg)?;
