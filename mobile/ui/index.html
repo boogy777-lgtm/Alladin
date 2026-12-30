@@ -18,12 +18,27 @@
       <strong>Alladin</strong>
       <span class="mode">Без сети</span>
     </header>
+    <aside aria-labelledby="sim-title">
+      <div class="sim-heading">
+        <h2 id="sim-title">SIM · M5 <small>Имитатор Finam</small></h2>
+        <button id="refresh" disabled>Обновить</button>
+      </div>
+      <div id="saved" hidden>
+        <div class="prices"><span>EMA200 <b id="average"></b></span><span id="sample"></span></div>
+        <dl>
+          <div><dt>Закрытие M5</dt><dd id="last-bar"></dd></div>
+          <div><dt>Расчёт</dt><dd id="calculated"></dd></div>
+          <div><dt>Синхронизация</dt><dd id="synced"></dd></div>
+        </dl>
+      </div>
+      <p class="hint" id="sync-status" role="status">Читаем сохранённый расчёт…</p>
+    </aside>
     <div id="empty" hidden>
       <p class="label">Учебный пример · M5</p>
       <h1>Как одна свеча меняет результат</h1>
       <p>Откройте две версии одной и той же свечи. Сравните, какой границы цена достигла первой до и после исправления.</p>
       <button id="import">Открыть пример</button>
-      <p class="hint">В архиве пока нет данных. Три файла примера уже в приложении.</p>
+      <p class="hint">Три файла примера уже в приложении. Выбор среза сохраняется отдельно от SIM.</p>
     </div>
     <article id="card" hidden>
       <p class="label">Учебный пример · M5</p>
