@@ -413,3 +413,53 @@ fn process_source(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::StatementStatus;
+
+    #[test]
+    fn latest_quotes_do_not_rescan_the_whole_batch_for_each_window() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(super::super::SCHEMA)?;
+        db.execute_batch(TABLES)?;
+        db.execute_batch(
+            "WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<1023)
+            INSERT INTO versions SELECT 'A',i,1,i,i,'old',1 FROM n;
+            INSERT INTO versions VALUES('A',1,3,2000,2001,'selected',2),
+                ('A',1,2,2100,2101,'late',3),('A',1,4,2200,2201,'future',4);",
+        )?;
+        let steps = |end: i64| -> Result<i32> {
+            let mut statement = db.prepare(super::super::LATEST)?;
+            let mut rows = statement.query(params!["A", 3, 0, end])?;
+            let mut count = 0;
+            while let Some(row) = rows.next()? {
+                if count == 1 {
+                    assert_eq!(
+                        (
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, i64>(1)?,
+                            row.get::<_, i64>(2)?
+                        ),
+                        (3, 2000, 2001)
+                    );
+                    assert_eq!(row.get::<_, String>(3)?, "selected");
+                }
+                count += 1;
+            }
+            assert_eq!(count, end);
+            drop(rows);
+            Ok(statement.get_status(StatementStatus::VmStep))
+        };
+        let full = steps(1024)?;
+        let tail = steps(8)?;
+        println!("SQLite VM: full={full}, tail={tail}");
+        // Проверяем работу виртуальной машины SQLite, без порога по времени процессора.
+        assert!(
+            full < 150 * 1024 && tail < 150 * 16,
+            "full={full}, tail={tail}"
+        );
+        Ok(())
+    }
+}
