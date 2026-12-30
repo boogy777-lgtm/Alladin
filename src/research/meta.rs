@@ -256,7 +256,7 @@ impl<'a> Sample<'a> {
     }
 
     fn coverage(&self) -> Option<f64> {
-        (self.eligible > 0).then(|| self.rows.len() as f64 / self.eligible as f64)
+        share(self.rows.len(), self.eligible)
     }
 
     fn sufficient(&self) -> bool {
@@ -271,6 +271,13 @@ impl<'a> Sample<'a> {
                 .map(|(e, y)| (get(e), *y))
                 .collect::<Vec<_>>(),
         )
+    }
+}
+
+fn share(part: usize, total: usize) -> Option<f64> {
+    match total {
+        0 => None,
+        n => Some(part as f64 / n as f64),
     }
 }
 
@@ -549,7 +556,7 @@ pub(crate) fn report(p: &Protocol, rows: &[Publication]) -> [Trial; 3] {
             confirmed,
             published,
             refusals,
-            refusal_rate: (n > 0).then(|| refusals as f64 / n as f64),
+            refusal_rate: share(refusals, n),
         }
     })
 }
