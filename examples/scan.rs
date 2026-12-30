@@ -47,18 +47,18 @@ fn main() -> Result<(), String> {
     let mut saved = vec![Report::default(); series];
     scan(&mut saved, prefix)?;
     let bytes = serde_json::to_vec(&saved).map_err(|e| e.to_string())?;
-    let mut times = [[Duration::ZERO; 9]; 4];
-    for run in 0..9 {
+    let mut times = [[Duration::ZERO; 4]; 9];
+    for run in &mut times {
         let mut full = vec![Report::default(); series];
-        times[0][run] = scan(&mut full, &bars)?;
+        run[0] = scan(&mut full, &bars)?;
         let start = Instant::now();
         let mut resumed: Vec<Report> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-        times[1][run] = start.elapsed();
+        run[1] = start.elapsed();
         if resumed != saved {
             return Err("checkpoint mismatch".into());
         }
-        times[2][run] = scan(&mut resumed, suffix)?;
-        times[3][run] = times[1][run] + times[2][run];
+        run[2] = scan(&mut resumed, suffix)?;
+        run[3] = run[1] + run[2];
         if full != resumed {
             return Err("full and incremental states differ".into());
         }
@@ -67,10 +67,11 @@ fn main() -> Result<(), String> {
         "series={series} bars={n} tail={tail} checkpoint_bytes={} states_equal=true",
         bytes.len()
     );
-    for (name, mut samples) in ["full", "restore_json", "tail", "restore_plus_tail"]
+    for (index, name) in ["full", "restore_json", "tail", "restore_plus_tail"]
         .into_iter()
-        .zip(times)
+        .enumerate()
     {
+        let mut samples = times.map(|row| row[index]);
         samples.sort_unstable();
         println!("{name} median_us={:.3}", samples[4].as_secs_f64() * 1e6);
     }

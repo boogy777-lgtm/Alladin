@@ -1,6 +1,8 @@
 //! SQLite v2. Each commit records one decision across the supplied series.
 //! All times are Unix seconds UTC. Calendar slots are explicit, half-open, and
 //! already account for holidays, exchange breaks and shortened sessions.
+pub mod engine;
+
 use super::{database_id, Archive, Result, APP_ID};
 use crate::analysis::Bar;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -98,6 +100,31 @@ pub struct Slot {
     pub observation: Option<Revision<Candle>>,
     /// Millionths of the currency per base unit. Volume remains unadjusted.
     pub adjusted: Option<Bar>,
+}
+
+impl View {
+    // Поля View открыты. Внешний срез мог сохранить цену предыдущей редакции
+    // после отзыва, исправления исходной свечи или замены календаря.
+    pub(crate) fn validate_slots(&self) -> Result<()> {
+        validate_calendar(&self.series, &self.calendar.data)?;
+        if self.calendar.rev <= 0 {
+            return Err("invalid calendar revision".into());
+        }
+        for (i, slot) in self.slots.iter().enumerate() {
+            if self.calendar.data.get(i) != Some(&slot.window) {
+                return Err("slot outside calendar".into());
+            }
+            let expected = match &slot.observation {
+                Some(r) if r.rev > 0 => r.data.adjust(slot.window)?,
+                Some(_) => return Err("invalid candle revision".into()),
+                None => None,
+            };
+            if expected != slot.adjusted {
+                return Err("adjusted price does not match revision".into());
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Candle {
@@ -423,6 +450,12 @@ fn schedule(db: &Connection, key: &str, batch: i64, series: &Series) -> Result<C
 }
 
 fn view(db: &Connection, key: &str, batch: i64) -> Result<View> {
+    let mut result = timeline(db, key, batch)?;
+    load_quotes(db, key, &mut result, 0)?;
+    Ok(result)
+}
+
+fn timeline(db: &Connection, key: &str, batch: i64) -> Result<View> {
     let decision = db.query_row("SELECT decision FROM cuts WHERE batch=?", [batch], |r| {
         r.get(0)
     })?;
@@ -431,23 +464,39 @@ fn view(db: &Connection, key: &str, batch: i64) -> Result<View> {
     })?;
     let series = serde_json::from_str(&spec)?;
     let calendar = schedule(db, key, batch, &series)?;
-    let mut slots: Vec<_> = calendar
+    Ok(View {
+        batch,
+        decision,
+        series,
+        calendar,
+        slots: Vec::new(),
+    })
+}
+
+// The caller holds a verified checkpoint for every slot before "from".
+// Keep the planned future windows, which determine when each group closes.
+fn load_quotes(db: &Connection, key: &str, target: &mut View, from: usize) -> Result<()> {
+    target.calendar.data.drain(..from);
+    let start = if from == 0 {
+        0
+    } else if let Some(first) = target.calendar.data.first() {
+        first.start
+    } else {
+        return Ok(());
+    };
+    let mut slots: Vec<_> = target
+        .calendar
         .data
         .iter()
-        .take_while(|w| w.end <= decision)
+        .take_while(|w| w.end <= target.decision)
         .map(|&window| Slot {
             window,
             observation: None,
             adjusted: None,
         })
         .collect();
-    let mut q = db.prepare(
-        "SELECT rev,confirmed,received,data FROM versions v
-         WHERE name=?1 AND start>=0 AND batch<=?2 AND rev=(
-           SELECT max(rev) FROM versions WHERE name=?1 AND start=v.start AND batch<=?2)
-         ORDER BY start",
-    )?;
-    let mut rows = q.query(params![key, batch])?;
+    let mut q = db.prepare(LATEST)?;
+    let mut rows = q.query(params![key, target.batch, start, i64::MAX])?;
     while let Some(row) = rows.next()? {
         let observation: Revision<Candle> = decode(row)?;
         let index = slots
@@ -456,11 +505,13 @@ fn view(db: &Connection, key: &str, batch: i64) -> Result<View> {
         slots[index].adjusted = observation.data.adjust(slots[index].window)?;
         slots[index].observation = Some(observation);
     }
-    Ok(View {
-        batch,
-        decision,
-        series,
-        calendar,
-        slots,
-    })
+    target.slots = slots;
+    Ok(())
 }
+
+// Для единственного MAX SQLite берёт остальные поля из той же строки.
+// PK (name,start,rev) гарантирует единственность максимума в группе.
+// Выбираем редакции за один проход по диапазону без подзапроса на каждую свечу.
+const LATEST: &str = "SELECT max(rev),confirmed,received,data FROM versions
+    WHERE name=?1 AND start>=?3 AND start<?4 AND batch<=?2
+    GROUP BY start ORDER BY start";

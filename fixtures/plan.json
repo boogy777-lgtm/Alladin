@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "kind": "bars", "id": "M45", "key": "DEMO.M5", "currency": "RUB",
+      "frame": { "fixed": { "seconds": 2700, "anchor": 900, "partial": "keep" } }
+    },
+    { "kind": "ema", "id": "fast", "input": "M45", "period": 9, "currency": "RUB" },
+    { "kind": "ema", "id": "slow", "input": "M45", "period": 21, "currency": "RUB" },
+    { "kind": "difference", "id": "spread", "left": "fast", "right": "slow", "currency": "RUB" }
+  ]
+}
