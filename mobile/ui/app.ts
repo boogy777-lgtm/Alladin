@@ -5,14 +5,18 @@ import {portfolio} from "./portfolio.js";
 import {utc} from "./format.js";
 import type {Key, Request, Side, View} from "./contract.js";
 
-declare const __TAURI__: {core:{invoke:(cmd:string,args:object)=>Promise<unknown>}};
+type BackListener = {unregister:()=>Promise<void>};
+declare const __TAURI__: {
+  core:{invoke:(cmd:string,args:object)=>Promise<unknown>};
+  app?:{onBackButtonPress:(back:()=>void)=>Promise<BackListener>};
+};
 
 const el = (id:string) => document.getElementById(id)!;
 const notice = el("notice"), screen = el("screen"), sync = el("sync") as HTMLButtonElement;
 const tabs = {overview:"Обзор", chart:"График", portfolio:"Портфель", journal:"Журнал"};
 const titles = {...tabs, forecast:"Прогноз и события", fact:"Сверка с фактом", legacy:"Примеры"};
 type Page = keyof typeof titles;
-type Location = {page:Page; id?:string; y:number; viewed?:string; selection?:Side; folds?:number[]};
+type Location = {page:Page; id?:string; y:number; viewed?:string; selection?:Side; folds?:number[]; nested?:boolean};
 
 const initial:Location = {page:"overview", y:0};
 let route = initial;
@@ -155,16 +159,37 @@ function render() {
 
 history.scrollRestoration = "manual";
 history.replaceState(route,"");
+// Android WebView может не учитывать pushState в canGoBack(). Внутренние
+// экраны используют тот же history.back(), что и стрелка в заголовке.
+let back:Promise<BackListener>|undefined;
+function androidBack(nested:boolean) {
+  if (!__TAURI__.app?.onBackButtonPress) return;
+  if (nested && !back) {
+    const listener = __TAURI__.app.onBackButtonPress(() => {
+      if (back === listener && route.nested) history.back();
+    });
+    back = listener;
+    listener.catch(error => {
+      if (back === listener) back = undefined;
+      console.error(error);
+    });
+  } else if (!nested && back) {
+    void back.then(handler => handler.unregister()).catch(console.error);
+    back = undefined;
+  }
+}
 function navigate(next:Location) {
   const folds = Array.from(screen.querySelectorAll("details"),(d,i) => d.open ? i : -1).filter(i => i >= 0);
   history.replaceState({...route,y:scrollY,viewed:current()?.card?.id,selection:selected,folds},"");
-  history.pushState(next,"");
-  restore(next);
+  const child = {...next,nested:true};
+  history.pushState(child,"");
+  restore(child);
 }
 function restore(next:Location) {
   if (pending?.op === "read") queue.cancel();
   const prior = current()?.card?.id;
   route = next;
+  androidBack(!!next.nested);
   if (next.id && !current()) queue.send({op:"read",id:next.id});
   const c = current()?.card;
   if (c && c.id === next.viewed && next.selection) selected = next.selection;

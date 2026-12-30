@@ -153,6 +153,10 @@ header strong { flex: none }
 }
 #tabs button[aria-current] { color: var(--lime) }
 #tabs button[aria-current] svg { filter: drop-shadow(0 0 5px #bff98744) }
+/* WebView 124 возвращает нулевой inset под полосой системных жестов. */
+@media (pointer:coarse) {
+  #tabs { padding-bottom: calc(.4rem + max(24px,env(safe-area-inset-bottom))) }
+}
 .eyebrow, .stage { color: var(--lime); font-size: .78rem; font-weight: 650 }
 .intro { padding-top: 2.4rem }
 .intro h1 { margin: .5rem 0 1rem; font-size: 1.95rem }

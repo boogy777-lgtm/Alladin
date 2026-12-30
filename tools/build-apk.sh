@@ -18,6 +18,10 @@ fi
 
 npm run tauri -- android init --ci --skip-targets-install
 npm run tauri -- icon ./app-icon.svg
+# Keep the Android status icons legible above the dark local interface.
+activity=$(find "$project/app/src/main" -name MainActivity.kt -print -quit)
+sed -i 's/enableEdgeToEdge()/enableEdgeToEdge(androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))/' "$activity"
+grep -q SystemBarStyle.dark "$activity"
 # Tauri's debug library requests local network access for its dev server.
 # The offline APK embeds its assets and uses neither network permission.
 sed -i -e '/android.permission.INTERNET/d' \
