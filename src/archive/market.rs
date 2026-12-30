@@ -471,13 +471,8 @@ fn load_quotes(db: &Connection, key: &str, target: &mut View, from: usize) -> Re
             adjusted: None,
         })
         .collect();
-    let mut q = db.prepare(
-        "SELECT rev,confirmed,received,data FROM versions v
-         WHERE name=?1 AND start>=?3 AND batch<=?2 AND rev=(
-           SELECT max(rev) FROM versions WHERE name=?1 AND start=v.start AND batch<=?2)
-         ORDER BY start",
-    )?;
-    let mut rows = q.query(params![key, target.batch, start])?;
+    let mut q = db.prepare(LATEST)?;
+    let mut rows = q.query(params![key, target.batch, start, i64::MAX])?;
     while let Some(row) = rows.next()? {
         let observation: Revision<Candle> = decode(row)?;
         let index = slots
@@ -489,3 +484,10 @@ fn load_quotes(db: &Connection, key: &str, target: &mut View, from: usize) -> Re
     target.slots = slots;
     Ok(())
 }
+
+// Для единственного MAX SQLite берёт остальные поля из той же строки.
+// PK (name,start,rev) гарантирует единственность максимума в группе.
+// Выбираем редакции за один проход по диапазону без подзапроса на каждую свечу.
+const LATEST: &str = "SELECT max(rev),confirmed,received,data FROM versions
+    WHERE name=?1 AND start>=?3 AND start<?4 AND batch<=?2
+    GROUP BY start ORDER BY start";
