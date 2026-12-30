@@ -10,7 +10,7 @@
 
 [Аналитическое ядро P5](docs/P5.md) сопоставляет ручные и исторические уровни, EMA, Фибоначчи и клин. Отскок у зоны, направление к сроку и порядок касания границ фиксируются отдельно.
 
-[Контекстные факторы](docs/CONTEXT.md) рассчитываются по двум рядам SQLite и локальной ленте событий. [Часть P6](docs/P6.md) проверяет качество и доступность входов. Проверка объединённого прогноза относится к SWARM-009.
+[Контекстные факторы](docs/CONTEXT.md) рассчитываются по двум рядам SQLite и локальной ленте событий. [Часть P6](docs/P6.md) проверяет качество и доступность входов. В [исследовании мета-прогноза](docs/P6-META.md) проверены зависимые признаки, две смеси и калибровка. На 216 новых эпизодах ни одна смесь не прошла отбор. По всем трём целям оставлены базовые частоты.
 
 [Исследования H1 и H2](docs/P6-RESEARCH.md) используют журнал SQLite с раздельной записью прогноза и факта. На 120 синтетических эпизодах проверены отбор по времени и воспроизведение. На итоговых 30 эпизодах добавление клина не подтвердило преимущества.
 
@@ -22,6 +22,7 @@
 cargo run --locked -- demo
 cargo run --locked --example p3
 cargo run --release --locked --example support
+cargo run --release --locked --example meta
 cargo run --locked --example p3 -- fixtures/plan.json
 cargo run --locked --example portfolio -- fixtures/portfolio.json
 ```
@@ -67,6 +68,11 @@ cargo run --locked -- replay demo.db DEMO.M5 2
 
 ```sh
 bash tools/check.sh
+cargo test --release --locked
+cargo test --release --locked --example p3
+cargo test --release --locked --example support
+cargo test --release --locked --example meta
+cargo run --release --locked --example refresh
 cargo run --release --locked --example scan
 ```
 

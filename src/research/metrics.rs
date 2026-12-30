@@ -18,7 +18,7 @@ pub struct Score {
     pub bins: [[Option<Bin>; 5]; 3],
 }
 
-fn brier(p: [f64; 3], actual: usize) -> f64 {
+pub(super) fn brier(p: [f64; 3], actual: usize) -> f64 {
     p.into_iter()
         .enumerate()
         .map(|(class, value)| (value - f64::from(class == actual)).powi(2))
