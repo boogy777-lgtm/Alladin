@@ -444,6 +444,15 @@ fn invalid_weights_and_costs_or_overflow_stop_the_calculation() {
 #[test]
 fn historical_paths_use_joint_frozen_prices_and_only_available_facts(
 ) -> alladin::archive::Result<()> {
+    historical_replay(false)
+}
+
+#[test]
+fn secondary_calendar_must_cover_the_forecast_too() -> alladin::archive::Result<()> {
+    historical_replay(true)
+}
+
+fn historical_replay(missing_future_window: bool) -> alladin::archive::Result<()> {
     use alladin::{
         archive::market::*,
         episodes::{Manual, Settings},
@@ -532,6 +541,10 @@ fn historical_paths_use_joint_frozen_prices_and_only_available_facts(
     )?;
     m.research(&p, contact)?;
     assert!(history(&m, &p, contact, &book).is_err());
+    let mut b_cal = cal.clone();
+    if missing_future_window {
+        b_cal.data.remove(38);
+    }
     let fact = m.sync(
         11100,
         &[
@@ -544,12 +557,19 @@ fn historical_paths_use_joint_frozen_prices_and_only_available_facts(
             Packet {
                 key: "B",
                 series: &spec("B"),
-                calendar: Some(&cal),
+                calendar: Some(&b_cal),
                 observations: &b,
             },
         ],
     )?;
     m.research(&p, fact)?;
+    if missing_future_window {
+        assert!(
+            history(&m, &p, fact, &book).is_err(),
+            "B is closed at the second projected price"
+        );
+        return Ok(());
+    }
     let frozen = history(&m, &p, fact, &book)?;
     assert_eq!(frozen.len(), 1);
     assert_eq!(frozen[0].origin.unwrap().fact_batch, fact);

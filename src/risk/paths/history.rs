@@ -41,6 +41,20 @@ pub fn history(
     let next = calendar
         .get(first..first + HORIZON)
         .ok_or("missing forecast calendar")?;
+    for pos in &portfolio.balances[0].positions {
+        if pos.instrument != p.key {
+            let other = db.calendar_at(&pos.instrument, batch)?;
+            let first = other.data.partition_point(|w| w.start < decision);
+            if !other.data[first..]
+                .iter()
+                .take(HORIZON)
+                .map(|w| (w.start, w.end))
+                .eq(next.iter().map(|w| (w.start, w.end)))
+            {
+                return Err("incompatible forecast calendar".into());
+            }
+        }
+    }
     let count = records.len();
     let mut cases = Vec::with_capacity(count);
     for (i, (r, f)) in records.into_iter().enumerate() {
