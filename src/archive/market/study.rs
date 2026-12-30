@@ -64,7 +64,18 @@ fn calculate(
     cfg: &Settings,
     cache: bool,
 ) -> Result<(Snapshot, usize)> {
-    let mut view = timeline(db, key, batch)?;
+    on_view(db, key, frame, timeline(db, key, batch)?, cfg, cache)
+}
+
+pub(super) fn on_view(
+    db: &Connection,
+    key: &str,
+    frame: Frame,
+    mut view: super::View,
+    cfg: &Settings,
+    cache: bool,
+) -> Result<(Snapshot, usize)> {
+    let batch = view.batch;
     let mut settings = cfg.clone();
     settings.manual.retain(|m| m.entered <= view.decision);
     let cfg = &settings;

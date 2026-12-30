@@ -207,6 +207,12 @@ impl Attempt {
         }
     }
 
+    /// Продолжение замороженной попытки одной закрытой свечой.
+    pub(crate) fn advance(&mut self, c: Closed, cfg: &Settings) {
+        self.elapsed += 1;
+        self.observe(c, cfg);
+    }
+
     fn observe(&mut self, c: Closed, cfg: &Settings) {
         let b = c.bar;
         self.known = c.known;
@@ -325,8 +331,7 @@ impl Track {
             .as_mut()
             .filter(|x| x.direction == Direction::Pending)
         {
-            ep.elapsed += 1;
-            ep.observe(c, cfg);
+            ep.advance(c, cfg);
             return;
         }
         let side = self.zone.outside(c.bar);
