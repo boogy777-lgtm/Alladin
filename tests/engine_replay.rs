@@ -116,6 +116,8 @@ fn two_instruments_share_one_cut_without_looking_ahead() -> Result<()> {
         Blocked("hour".into()),
     )?;
     assert_eq!(gap.outputs["hour"].value, Gap { start: 10 * H });
+    assert_eq!(gap.outputs["hour"].known, Some(11 * H));
+    assert_eq!(gap.outputs["spread"].known, Some(11 * H));
     let ready = check(late, packet(&b, None, &h1[1..]), (0, 1), spread(17))?;
     assert_eq!(ready.outputs["spread"].known, Some(late));
 
@@ -138,6 +140,8 @@ fn two_instruments_share_one_cut_without_looking_ahead() -> Result<()> {
             start: m5[9].data.start
         }
     );
+    assert_eq!(withdrawn.outputs["fast"].known, Some(late + 2));
+    assert_eq!(withdrawn.outputs["spread"].known, Some(late + 2));
     m5[9].data.quote = original;
     m5[9].rev = 3;
     m5[9].received = late + 3;
@@ -223,4 +227,30 @@ fn different_adjustments_cannot_be_subtracted_even_in_one_currency() -> Result<(
         .contains("adjustments"));
     assert_eq!(db.current()?, None);
     Ok(())
+}
+
+#[test]
+fn calendar_grids_and_their_fixed_aliases_share_an_identity() {
+    use alladin::{
+        frames::{Frame, Partial},
+        plan::Node,
+    };
+    for (frame, seconds, anchor) in [(Frame::Day, 86400, 0), (Frame::Week, 604800, -259200)] {
+        let bars = |id: &str, frame| Node::Bars {
+            id: id.into(),
+            key: "S".into(),
+            currency: "RUB".into(),
+            frame,
+        };
+        let fixed = Frame::Fixed {
+            seconds,
+            anchor,
+            partial: Partial::Keep,
+        };
+        let p = Plan {
+            version: 1,
+            nodes: vec![bars("first", frame), bars("second", fixed)],
+        };
+        assert!(p.order().unwrap_err().contains("duplicate"));
+    }
 }

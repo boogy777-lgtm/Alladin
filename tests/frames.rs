@@ -160,3 +160,20 @@ fn frames_reject_impossible_grid_and_invalid_cursor() {
     // Будущее окно 600–900 невозможно разделить по границе 750.
     assert!(aggregate(&v, fixed(900, 750, Partial::Keep), 0).is_err());
 }
+
+#[test]
+fn rejects_future_slots_and_late_inputs_in_a_public_view() {
+    let v = sample([0, 300, 600]);
+    for change in 0..5 {
+        let mut bad = v.clone();
+        let r = bad.slots[0].observation.as_mut().unwrap();
+        match change {
+            0 => bad.decision = 300,
+            1 => bad.calendar.received = 901,
+            2 => r.received = 901,
+            3 => r.confirmed = Some(901),
+            _ => bad.slots[0].adjusted.as_mut().unwrap().ts = 900,
+        }
+        assert!(aggregate(&bad, Frame::Native, 0).is_err(), "{change}");
+    }
+}

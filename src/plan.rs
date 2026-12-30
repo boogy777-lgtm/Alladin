@@ -77,7 +77,7 @@ impl Plan {
             let id = node.id();
             let inputs: &[&str] = match node {
                 Node::Bars { key, frame, .. } => {
-                    let grid = frame.canonical()?;
+                    let grid = frame.identity()?;
                     if key.trim().is_empty() || !bars.insert((key, grid)) {
                         return Err(format!("empty or duplicate series and frame at {id}"));
                     }

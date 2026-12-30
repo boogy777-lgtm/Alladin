@@ -68,6 +68,24 @@ impl Frame {
         Ok(self)
     }
 
+    // Для проверки дублей. Ограничения на кратность интервала источнику
+    // при агрегации остаются свойством исходного способа построения.
+    pub(crate) fn identity(self) -> Result<Self, String> {
+        Ok(match self.canonical()? {
+            Self::Fixed {
+                seconds: DAY,
+                anchor: 0,
+                partial: Partial::Keep,
+            } => Self::Day,
+            Self::Fixed {
+                seconds,
+                anchor,
+                partial: Partial::Keep,
+            } if seconds == 7 * DAY && anchor == 4 * DAY => Self::Week,
+            grid => grid,
+        })
+    }
+
     fn bucket(self, ts: i64) -> i128 {
         match self {
             Self::Native => ts.into(),
@@ -91,6 +109,17 @@ pub fn aggregate(view: &View, frame: Frame, from: usize) -> Result<Bars, String>
     if period <= 0 || from > view.slots.len() || view.slots.len() > windows.len() {
         return Err("invalid source period or cursor".into());
     }
+    if view.calendar.received > view.decision
+        || view
+            .calendar
+            .confirmed
+            .is_none_or(|t| t < 0 || t > view.calendar.received)
+        || windows
+            .get(view.slots.len())
+            .is_some_and(|w| w.end <= view.decision)
+    {
+        return Err("calendar or slot coverage inconsistent with decision".into());
+    }
     let too_coarse = match frame {
         Frame::Native => false,
         Frame::Fixed { seconds, .. } => seconds < period || seconds % period != 0,
@@ -106,7 +135,12 @@ pub fn aggregate(view: &View, frame: Frame, from: usize) -> Result<Bars, String>
         return Err("cursor splits a group".into());
     }
     // До активации проверяем и будущие границы в известном расписании.
-    if from == 0 && frame != Frame::Native && windows.iter().any(|w| !same(w.start, w.end - 1)) {
+    if from == 0
+        && frame != Frame::Native
+        && windows
+            .iter()
+            .any(|w| w.start < 0 || w.end <= w.start || !same(w.start, w.end - 1))
+    {
         return Err("source candle crosses frame boundary".into());
     }
     let mut out = Bars {
@@ -118,6 +152,22 @@ pub fn aggregate(view: &View, frame: Frame, from: usize) -> Result<Bars, String>
     let mut duration = 0;
     for (i, slot) in view.slots.iter().enumerate().skip(from) {
         let w = slot.window;
+        if w != windows[i]
+            || w.end > view.decision
+            || w.start < 0
+            || w.end <= w.start
+            || slot.observation.as_ref().is_some_and(|r| {
+                let confirmed = r.confirmed.unwrap_or(r.received);
+                r.data.start != w.start
+                    || r.data.end != w.end
+                    || confirmed < w.end
+                    || confirmed > r.received
+                    || r.received > view.decision
+            })
+            || slot.adjusted.is_some_and(|bar| bar.ts != w.start)
+        {
+            return Err("slot outside calendar or decision".into());
+        }
         let (Some(bar), Some(revision)) = (slot.adjusted, &slot.observation) else {
             out.gap = Some(w.start);
             break;

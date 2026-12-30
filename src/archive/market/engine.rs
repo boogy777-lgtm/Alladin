@@ -399,7 +399,13 @@ fn process_source(
                     currency: view.series.currency.clone(),
                     adjustment: view.series.adjustment,
                     closed: state.closed,
-                    known: state.known,
+                    // Пропуск или отзыв виден на срезе, а не при последнем закрытии.
+                    // Контрольная точка хранит только время пригодного префикса.
+                    known: if bars.gap.is_some() {
+                        Some(view.decision)
+                    } else {
+                        state.known
+                    },
                     value,
                 },
             );
